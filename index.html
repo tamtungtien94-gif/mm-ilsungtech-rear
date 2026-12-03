@@ -129,15 +129,15 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
   </section>
   <section class="panel hidden" id="accountsPanel">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-      <div><h2>QUẢN LÝ TÀI KHOẢN & PHÂN QUYỀN</h2><p class="hint">Chỉ quản lý các tài khoản đã tồn tại. Không tạo tài khoản mới, không đổi mật khẩu tại đây.</p></div>
+      <div><h2>QUẢN LÝ TÀI KHOẢN & PHÂN QUYỀN</h2><p class="hint">Tự động đọc tài khoản đã đăng ký trong Supabase Authentication. ADM liên kết hồ sơ nhân viên và phân quyền; không tạo Gmail mới.</p></div>
       <button class="secondary" id="backFromAccounts">Quay lại TỒN</button>
     </div>
-    <div class="toolbar"><input id="accountSearch" type="search" placeholder="Tìm mã nhân viên, họ tên hoặc Gmail..."><button class="secondary" id="reloadAccountsBtn">Làm mới danh sách</button></div>
+    <div class="toolbar"><input id="accountSearch" type="search" placeholder="Tìm mã nhân viên, họ tên hoặc Gmail..."><button class="secondary" id="reloadAccountsBtn">Đồng bộ tài khoản Supabase</button></div><p class="hint" id="accountSyncInfo">Danh sách gồm tài khoản Auth đã đăng ký và hồ sơ nhân viên đã liên kết.</p>
     <div class="tablewrap"><table style="min-width:850px"><thead><tr><th>Mã nhân viên</th><th>Họ tên</th><th>Gmail đăng nhập</th><th>Trạng thái</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody id="accountsBody"><tr><td colspan="6" class="empty">Chưa tải danh sách</td></tr></tbody></table></div>
     <p class="hint" style="margin-top:12px">Khóa tài khoản sẽ chặn quyền truy cập dữ liệu qua hàm mm_is_active() / RLS. Không xóa tài khoản Auth hoặc dữ liệu kho.</p>
   </section>
 </main>
-<div class="modal" id="accountModal"><div class="dialog" style="width:min(980px,100%)"><h2 id="accountModalTitle">Phân quyền tài khoản</h2><form id="accountForm"><div class="formgrid"><div class="field"><label>Mã nhân viên</label><input name="employee_id" readonly></div><div class="field"><label>Họ và tên</label><input name="full_name" required maxlength="120"></div><div class="field full"><label>Gmail đăng nhập (không thể thay đổi tại đây)</label><input name="email" type="email" readonly></div><div class="field"><label>Trạng thái tài khoản</label><select name="is_active"><option value="true">Đang hoạt động</option><option value="false">Đã khóa</option></select></div></div><div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="selectAllPermissions">Chọn tất cả quyền</button><button type="button" class="secondary" id="clearAllPermissions">Bỏ tất cả quyền</button></div><h3>Phân quyền theo tab</h3><p class="hint">Đánh dấu từng thao tác được phép. Quyền Excel điều khiển xuất file; quyền nhập/xuất/sửa/xóa còn được kiểm tra ở Supabase RLS.</p><div class="tablewrap"><table class="permission-table" style="min-width:760px"><thead><tr><th>Tab</th><th>Xem</th><th>Nhập</th><th>Xuất</th><th>Sửa</th><th>Xóa</th><th>Excel</th><th>Thêm</th></tr></thead><tbody id="permissionMatrix"></tbody></table></div><div class="dialogfoot"><button type="button" class="secondary" id="cancelAccountBtn">Hủy</button><button type="submit" id="saveAccountBtn">Lưu phân quyền</button></div></form></div></div>
+<div class="modal" id="accountModal"><div class="dialog" style="width:min(980px,100%)"><h2 id="accountModalTitle">Phân quyền / liên kết tài khoản</h2><form id="accountForm"><div class="formgrid"><div class="field"><label>Mã nhân viên</label><input name="employee_id" required maxlength="40" readonly></div><div class="field"><label>Họ và tên</label><input name="full_name" required maxlength="120"></div><div class="field full"><label>Gmail đăng nhập (không thể thay đổi tại đây)</label><input name="email" type="email" readonly></div><div class="field"><label>Trạng thái tài khoản</label><select name="is_active"><option value="true">Đang hoạt động</option><option value="false">Đã khóa</option></select></div></div><div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="selectAllPermissions">Chọn tất cả quyền</button><button type="button" class="secondary" id="clearAllPermissions">Bỏ tất cả quyền</button></div><h3>Phân quyền theo tab</h3><p class="hint">Đánh dấu từng thao tác được phép. Quyền Excel điều khiển xuất file; quyền nhập/xuất/sửa/xóa còn được kiểm tra ở Supabase RLS.</p><div class="tablewrap"><table class="permission-table" style="min-width:760px"><thead><tr><th>Tab</th><th>Xem</th><th>Nhập</th><th>Xuất</th><th>Sửa</th><th>Xóa</th><th>Excel</th><th>Thêm</th></tr></thead><tbody id="permissionMatrix"></tbody></table></div><div class="dialogfoot"><button type="button" class="secondary" id="cancelAccountBtn">Hủy</button><button type="submit" id="saveAccountBtn">Lưu phân quyền</button></div></form></div></div>
 <div class="modal" id="modal"><div class="dialog"><h2 id="modalTitle">Thêm dữ liệu</h2><form id="dataForm"><div id="formFields" class="formgrid"></div><div class="dialogfoot"><button type="button" class="secondary" id="cancelBtn">Hủy</button><button type="submit">Lưu dữ liệu</button></div></form></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -615,7 +615,7 @@ async function importExcel(file){
 const ADMIN_EMAIL="tamtungtien95@gmail.com";
 const PERM_TABS=[ ["STOCK","TỒN"],["REAR","REAR"],["FG","THÀNH PHẨM"],["WD","WD"],["RMA","RMA"],["HISTORY","LỊCH SỬ"],["CODE","CODE"] ];
 const PERM_ACTIONS=[["view","Xem"],["in","Nhập"],["out","Xuất"],["edit","Sửa"],["delete","Xóa"],["excel","Excel"],["add","Thêm"]];
-let isAdmin=false, myPermissions={}, accountCache=[], editingAccountId=null, editingAccountRow=null;
+let isAdmin=false, myPermissions={}, accountCache=[], editingAccountId=null, editingAccountRow=null, editingAccountMode="edit";
 function can(tab,action){return isAdmin||myPermissions?.[tab]?.[action]===true;}
 function permissionAllowed(tab,action){
  if(tab==="STOCK"||tab==="HISTORY") return ["view","excel"].includes(action);
@@ -647,28 +647,72 @@ async function loadMyPermissions(){
 }
 async function loadAccounts(){
  if(!isAdmin)return;
- const body=$('accountsBody');body.innerHTML='<tr><td colspan="6" class="empty">Đang tải danh sách...</td></tr>';
- const {data,error}=await db.from('employee_accounts').select('user_id,employee_id,full_name,email,is_active,created_at').order('employee_id');
- if(error){body.innerHTML=`<tr><td colspan="6" class="empty">${esc(error.message)}. Kiểm tra đã chạy SQL V14.2 bổ sung cột email và policy quản trị.</td></tr>`;return;}
- accountCache=data||[];renderAccounts();
+ const body=$('accountsBody'),info=$('accountSyncInfo');
+ body.innerHTML='<tr><td colspan="6" class="empty">Đang đồng bộ tài khoản Supabase Authentication...</td></tr>';
+ try{
+  const [{data:profiles,error:profileError},{data:authResult,error:authError}]=await Promise.all([
+   db.from('employee_accounts').select('user_id,employee_id,full_name,email,is_active,created_at').order('employee_id'),
+   db.functions.invoke('admin-list-auth-users',{body:{}})
+  ]);
+  if(profileError)throw new Error('Không đọc được employee_accounts: '+profileError.message);
+  if(authError)throw new Error('Không đọc được Supabase Auth: '+authError.message);
+  const authUsers=authResult?.users||authResult?.data?.users||[];
+  const profileMap=new Map((profiles||[]).map(x=>[x.user_id,x]));
+  const authMap=new Map(authUsers.map(u=>[u.id,u]));
+  const merged=[];
+  // Include all Auth users, whether or not they have an employee profile.
+  for(const u of authUsers){
+   const p=profileMap.get(u.id);
+   merged.push(p?{...p,email:p.email||u.email||'',created_at:p.created_at||u.created_at,is_linked:true}
+     :{user_id:u.id,employee_id:'',full_name:'',email:u.email||'',is_active:false,created_at:u.created_at,is_linked:false,last_sign_in_at:u.last_sign_in_at});
+  }
+  // Keep any profile whose Auth user is no longer returned, so ADM can still see and diagnose it.
+  for(const p of (profiles||[])) if(!authMap.has(p.user_id)) merged.push({...p,is_linked:true,auth_missing:true});
+  accountCache=merged;
+  info.textContent=`Đã đồng bộ ${authUsers.length} tài khoản Supabase Auth; ${merged.filter(x=>!x.is_linked).length} tài khoản chưa liên kết hồ sơ nhân viên.`;
+  renderAccounts();
+ }catch(error){
+  body.innerHTML=`<tr><td colspan="6" class="empty">${esc(error?.message||String(error))}</td></tr>`;
+  info.textContent='Đồng bộ chưa thành công. Kiểm tra Edge Function admin-list-auth-users đã được deploy và ADM có quyền quản trị.';
+ }
 }
 function renderAccounts(){
  const q=$('accountSearch').value.trim().toLowerCase();
  const rows=accountCache.filter(x=>String(x.employee_id||'').toLowerCase().includes(q)||String(x.full_name||'').toLowerCase().includes(q)||String(x.email||'').toLowerCase().includes(q));
  $('accountsBody').innerHTML=rows.length?rows.map(x=>{
   const admin=String(x.email||'').toLowerCase()===ADMIN_EMAIL;
-  return `<tr><td><b>${esc(x.employee_id)}</b></td><td>${esc(x.full_name||'')}</td><td>${esc(x.email||'')}</td><td><span class="badge ${x.is_active?'in':'out'}">${x.is_active?'Đang hoạt động':'Đã khóa'}</span>${admin?' <span class="badge">ADM</span>':''}</td><td>${esc(String(x.created_at||'').slice(0,10))}</td><td>${admin?'<span class="hint">Tài khoản quản trị – không chỉnh sửa</span>':`<button class="secondary" data-account-edit="${esc(x.user_id)}">Phân quyền</button> <button class="${x.is_active?'danger':'secondary'}" data-account-toggle="${esc(x.user_id)}">${x.is_active?'Khóa':'Mở khóa'}</button>`}</td></tr>`;
+  const status=x.is_linked?(x.is_active?'Đang hoạt động':'Đã khóa'):'Chưa liên kết hồ sơ';
+  const statusClass=x.is_linked?(x.is_active?'in':'out'):'';
+  const action=admin?'<span class="hint">Tài khoản quản trị – không chỉnh sửa</span>':
+    (x.is_linked?`<button class="secondary" data-account-edit="${esc(x.user_id)}">Phân quyền</button> <button class="${x.is_active?'danger':'secondary'}" data-account-toggle="${esc(x.user_id)}">${x.is_active?'Khóa':'Mở khóa'}</button>`:
+    `<button class="secondary" data-account-link="${esc(x.user_id)}">Liên kết hồ sơ</button>`);
+  return `<tr><td><b>${esc(x.employee_id||'—')}</b></td><td>${esc(x.full_name||'—')}</td><td>${esc(x.email||'')}</td><td><span class="badge ${statusClass}">${status}</span>${admin?' <span class="badge">ADM</span>':''}</td><td>${esc(String(x.created_at||'').slice(0,10))}</td><td>${action}</td></tr>`;
  }).join(''):'<tr><td colspan="6" class="empty">Không tìm thấy tài khoản</td></tr>';
  document.querySelectorAll('[data-account-edit]').forEach(b=>b.onclick=()=>editAccount(b.dataset.accountEdit));
  document.querySelectorAll('[data-account-toggle]').forEach(b=>b.onclick=()=>toggleAccount(b.dataset.accountToggle));
+ document.querySelectorAll('[data-account-link]').forEach(b=>b.onclick=()=>linkAuthAccount(b.dataset.accountLink));
+}
+async function linkAuthAccount(userId){
+ const row=accountCache.find(x=>x.user_id===userId);if(!row||row.is_linked)return;
+ editingAccountId=userId;editingAccountRow=row;editingAccountMode='link';
+ const form=$('accountForm');form.reset();
+ form.elements.employee_id.readOnly=false;
+ form.elements.employee_id.value='';
+ form.elements.full_name.value='';
+ form.elements.email.value=row.email||'';
+ form.elements.is_active.value='true';
+ $('accountModalTitle').textContent='Liên kết hồ sơ: '+(row.email||'');
+ $('permissionMatrix').innerHTML=permissionMatrixHtml({});
+ $('accountModal').classList.add('open');
 }
 async function editAccount(userId){
  try{
   const row=accountCache.find(x=>x.user_id===userId);if(!row)return;
   const {data,error}=await db.from('employee_permissions').select('permissions').eq('user_id',userId).maybeSingle();
   if(error)throw error;
-  editingAccountId=userId;editingAccountRow=row;
+  editingAccountId=userId;editingAccountRow=row;editingAccountMode='edit';
   const form=$('accountForm');form.reset();
+  form.elements.employee_id.readOnly=true;
   form.elements.employee_id.value=row.employee_id||'';form.elements.full_name.value=row.full_name||'';form.elements.email.value=row.email||'';form.elements.is_active.value=String(!!row.is_active);
   $('accountModalTitle').textContent='Phân quyền: '+(row.full_name||row.employee_id);
   $('permissionMatrix').innerHTML=permissionMatrixHtml(data?.permissions||{});
@@ -677,18 +721,27 @@ async function editAccount(userId){
 }
 async function saveAccountPermissions(e){
  e.preventDefault();if(!isAdmin||!editingAccountId||!editingAccountRow)return;
- const form=new FormData(e.target),fullName=String(form.get('full_name')||'').trim(),isActive=form.get('is_active')==='true';
+ const form=new FormData(e.target),employeeId=String(form.get('employee_id')||'').trim(),fullName=String(form.get('full_name')||'').trim(),isActive=form.get('is_active')==='true';
+ if(!employeeId){notify('Vui lòng nhập mã nhân viên.',true);return;}
  if(!fullName){notify('Vui lòng nhập họ tên.',true);return;}
  if(String(editingAccountRow.email||'').toLowerCase()===ADMIN_EMAIL){notify('Không chỉnh sửa tài khoản ADM tại đây.',true);return;}
- const permissions=readPermissionMatrix();
+ const permissions=readPermissionMatrix(),wasLink=editingAccountMode==='link';
  $('saveAccountBtn').disabled=true;
  try{
-  const {error:profileError}=await db.from('employee_accounts').update({full_name:fullName,is_active:isActive}).eq('user_id',editingAccountId);
-  if(profileError)throw profileError;
+  if(editingAccountMode==='link'){
+   const {error:profileError}=await db.from('employee_accounts').insert({
+    user_id:editingAccountId,employee_id:employeeId,full_name:fullName,email:editingAccountRow.email,is_active:true
+   });
+   if(profileError)throw profileError;
+  }else{
+   const {error:profileError}=await db.from('employee_accounts').update({full_name:fullName,is_active:isActive}).eq('user_id',editingAccountId);
+   if(profileError)throw profileError;
+  }
   const {error:permError}=await db.from('employee_permissions').upsert({user_id:editingAccountId,permissions,updated_at:new Date().toISOString()},{onConflict:'user_id'});
   if(permError)throw permError;
-  $('accountModal').classList.remove('open');editingAccountId=null;editingAccountRow=null;
-  notify('Đã lưu thông tin và phân quyền tài khoản.');await loadAccounts();
+  $('accountModal').classList.remove('open');editingAccountId=null;editingAccountRow=null;editingAccountMode='edit';
+  notify(wasLink?'Đã liên kết hồ sơ và lưu quyền.':'Đã lưu thông tin và phân quyền tài khoản.');
+  await loadAccounts();
  }catch(err){notify('Không lưu được: '+(err.message||String(err)),true);}
  finally{$('saveAccountBtn').disabled=false;}
 }
@@ -735,7 +788,7 @@ $('backFromAccounts').onclick=()=>setTab('STOCK');
 $('reloadAccountsBtn').onclick=loadAccounts;
 $('accountSearch').oninput=renderAccounts;
 $('accountForm').onsubmit=saveAccountPermissions;
-$('cancelAccountBtn').onclick=()=>{$('accountModal').classList.remove('open');editingAccountId=null;editingAccountRow=null;};
+$('cancelAccountBtn').onclick=()=>{$('accountModal').classList.remove('open');editingAccountId=null;editingAccountRow=null;editingAccountMode='edit';};
 $('accountModal').onclick=e=>{if(e.target===$('accountModal'))$('cancelAccountBtn').click();};
 $('selectAllPermissions').onclick=()=>document.querySelectorAll('#permissionMatrix input[type=checkbox]:not(:disabled)').forEach(x=>x.checked=true);
 $('clearAllPermissions').onclick=()=>document.querySelectorAll('#permissionMatrix input[type=checkbox]').forEach(x=>x.checked=false);
