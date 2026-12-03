@@ -64,8 +64,8 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 <body>
 <header><div><h1>MM MATERIAL MANAGEMENT</h1><small>ILSUNGTECH · SHIFT TÂM</small></div><div id="userState">Chưa đăng nhập</div></header>
 <div id="loginBox" class="panel">
-  <h2>Đăng nhập hệ thống</h2><p class="hint">Đăng nhập bằng Gmail/email và mật khẩu tài khoản hiện có.</p>
-  <div class="loginfields"><input id="email" type="email" placeholder="Địa chỉ Gmail" autocomplete="username" required><input id="password" type="password" placeholder="Mật khẩu"><button id="loginBtn">Đăng nhập</button></div>
+  <h2>Đăng nhập hệ thống</h2><p class="hint">Đăng nhập bằng mã nhân viên hoặc Gmail và mật khẩu.</p>
+  <div class="loginfields"><input id="email" type="text" placeholder="Mã nhân viên hoặc Gmail" autocomplete="username" required><input id="password" type="password" placeholder="Mật khẩu"><button id="loginBtn">Đăng nhập</button></div>
   <p id="loginMsg" class="hint"></p>
 </div>
 <main id="app" class="wrap hidden">
@@ -132,13 +132,25 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       <div><h2>QUẢN LÝ TÀI KHOẢN & PHÂN QUYỀN</h2><p class="hint">Tự động đọc tài khoản đã đăng ký trong Supabase Authentication. ADM liên kết hồ sơ nhân viên và phân quyền; không tạo Gmail mới.</p></div>
       <button class="secondary" id="backFromAccounts">Quay lại TỒN</button>
     </div>
-    <div class="toolbar"><input id="accountSearch" type="search" placeholder="Tìm mã nhân viên, họ tên hoặc Gmail..."><button class="secondary" id="reloadAccountsBtn">Đồng bộ tài khoản Supabase</button></div><p class="hint" id="accountSyncInfo">Danh sách gồm tài khoản Auth đã đăng ký và hồ sơ nhân viên đã liên kết.</p>
+    <div class="toolbar"><input id="accountSearch" type="search" placeholder="Tìm mã nhân viên, họ tên hoặc Gmail..."><button class="secondary" id="reloadAccountsBtn">Đồng bộ tài khoản Supabase</button><button id="createAccountBtn">+ Tạo tài khoản</button></div><p class="hint" id="accountSyncInfo">Danh sách gồm tài khoản Auth đã đăng ký và hồ sơ nhân viên đã liên kết.</p>
     <div class="tablewrap"><table style="min-width:850px"><thead><tr><th>Mã nhân viên</th><th>Họ tên</th><th>Gmail đăng nhập</th><th>Trạng thái</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody id="accountsBody"><tr><td colspan="6" class="empty">Chưa tải danh sách</td></tr></tbody></table></div>
     <p class="hint" style="margin-top:12px">Khóa tài khoản sẽ chặn quyền truy cập dữ liệu qua hàm mm_is_active() / RLS. Không xóa tài khoản Auth hoặc dữ liệu kho.</p>
   </section>
 </main>
 <div class="modal" id="accountModal"><div class="dialog" style="width:min(980px,100%)"><h2 id="accountModalTitle">Phân quyền / liên kết tài khoản</h2><form id="accountForm"><div class="formgrid"><div class="field"><label>Mã nhân viên</label><input name="employee_id" required maxlength="40" readonly></div><div class="field"><label>Họ và tên</label><input name="full_name" required maxlength="120"></div><div class="field full"><label>Gmail đăng nhập (không thể thay đổi tại đây)</label><input name="email" type="email" readonly></div><div class="field"><label>Trạng thái tài khoản</label><select name="is_active"><option value="true">Đang hoạt động</option><option value="false">Đã khóa</option></select></div></div><div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="selectAllPermissions">Chọn tất cả quyền</button><button type="button" class="secondary" id="clearAllPermissions">Bỏ tất cả quyền</button></div><h3>Phân quyền theo tab</h3><p class="hint">Đánh dấu từng thao tác được phép. Quyền Excel điều khiển xuất file; quyền nhập/xuất/sửa/xóa còn được kiểm tra ở Supabase RLS.</p><div class="tablewrap"><table class="permission-table" style="min-width:760px"><thead><tr><th>Tab</th><th>Xem</th><th>Nhập</th><th>Xuất</th><th>Sửa</th><th>Xóa</th><th>Excel</th><th>Thêm</th></tr></thead><tbody id="permissionMatrix"></tbody></table></div><div class="dialogfoot"><button type="button" class="secondary" id="cancelAccountBtn">Hủy</button><button type="submit" id="saveAccountBtn">Lưu phân quyền</button></div></form></div></div>
 <div class="modal" id="modal"><div class="dialog"><h2 id="modalTitle">Thêm dữ liệu</h2><form id="dataForm"><div id="formFields" class="formgrid"></div><div class="dialogfoot"><button type="button" class="secondary" id="cancelBtn">Hủy</button><button type="submit">Lưu dữ liệu</button></div></form></div></div>
+
+<div class="modal" id="createAccountModal"><div class="dialog" style="width:min(980px,100%)">
+<h2>TẠO TÀI KHOẢN NHÂN VIÊN</h2><p class="hint">Tài khoản sẽ được tạo trong Supabase Authentication và liên kết hồ sơ, phân quyền.</p>
+<form id="createAccountForm"><div class="formgrid">
+<div class="field"><label>Mã nhân viên</label><input name="employee_id" required maxlength="40" placeholder="VD: 23040082"></div>
+<div class="field"><label>Họ và tên</label><input name="full_name" required maxlength="120"></div>
+<div class="field full"><label>Gmail đăng nhập</label><input name="email" type="email" required></div>
+<div class="field"><label>Mật khẩu ban đầu</label><input value="123456" readonly></div>
+<div class="field"><label>Trạng thái</label><input value="Đang hoạt động" readonly></div></div>
+<div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="createSelectAll">Chọn tất cả quyền</button><button type="button" class="secondary" id="createClearAll">Bỏ tất cả quyền</button></div>
+<h3>Phân quyền theo tab</h3><div class="tablewrap"><table class="permission-table" style="min-width:760px"><thead><tr><th>Tab</th><th>Xem</th><th>Nhập</th><th>Xuất</th><th>Sửa</th><th>Xóa</th><th>Excel</th><th>Thêm</th></tr></thead><tbody id="createPermissionMatrix"></tbody></table></div>
+<div class="dialogfoot"><button type="button" class="secondary" id="cancelCreateAccount">Hủy</button><button type="submit" id="submitCreateAccount">Tạo tài khoản</button></div></form></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="./config.js"></script>
@@ -767,6 +779,35 @@ function updatePermissionControls(){
  $("entryPanel").classList.toggle("hidden",!entryAllowed);
  const submit=$("inlineForm").querySelector('button[type="submit"]');if(submit)submit.disabled=!entryAllowed;
 }
+
+function openCreateAccount(){
+ if(!isAdmin){notify('Chỉ ADM được tạo tài khoản.',true);return;}
+ $('createAccountForm').reset();
+ $('createPermissionMatrix').innerHTML=permissionMatrixHtml({});
+ $('createAccountModal').classList.add('open');
+}
+function readCreatePermissionMatrix(){
+ const out={};
+ document.querySelectorAll('#createPermissionMatrix input[type=checkbox]').forEach(c=>{
+  const tab=c.dataset.permTab,action=c.dataset.permAction;out[tab]??={};out[tab][action]=c.checked;
+ });
+ return out;
+}
+async function submitCreateAccount(e){
+ e.preventDefault();if(!isAdmin)return;
+ const f=new FormData(e.target);
+ const payload={employee_id:String(f.get('employee_id')||'').trim(),full_name:String(f.get('full_name')||'').trim(),email:String(f.get('email')||'').trim().toLowerCase(),password:'123456',permissions:readCreatePermissionMatrix()};
+ if(!payload.employee_id||!payload.full_name||!payload.email){notify('Vui lòng nhập đủ mã nhân viên, họ tên và Gmail.',true);return;}
+ $('submitCreateAccount').disabled=true;
+ try{
+  const {data,error}=await db.functions.invoke('admin-create-employee',{body:payload});
+  if(error)throw new Error(error.message||'Không gọi được Edge Function admin-create-employee');
+  if(data?.error)throw new Error(data.error);
+  $('createAccountModal').classList.remove('open');notify('Đã tạo tài khoản thành công. Mật khẩu ban đầu: 123456.');await loadAccounts();
+ }catch(err){notify('Không tạo được tài khoản: '+(err.message||String(err)),true);}
+ finally{$('submitCreateAccount').disabled=false;}
+}
+
 function setAccountTab(){
  // Lưu bản nháp giao dịch trước khi rời tab nghiệp vụ sang TÀI KHOẢN.
  saveTxDraft();
@@ -794,10 +835,24 @@ $('selectAllPermissions').onclick=()=>document.querySelectorAll('#permissionMatr
 $('clearAllPermissions').onclick=()=>document.querySelectorAll('#permissionMatrix input[type=checkbox]').forEach(x=>x.checked=false);
 document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
 $("loginBtn").onclick=async()=>{
- const email=$("email").value.trim().toLowerCase();
- if(!email || !email.includes("@")){ $("loginMsg").textContent="Vui lòng nhập địa chỉ Gmail hợp lệ."; return; }
- const {error}=await db.auth.signInWithPassword({email,password:$("password").value});
- $("loginMsg").textContent=error?.message||"Đăng nhập thành công.";
+ const identifier=$("email").value.trim(),password=$("password").value;
+ if(!identifier||!password){$("loginMsg").textContent="Nhập mã nhân viên/Gmail và mật khẩu.";return;}
+ $("loginBtn").disabled=true;$("loginMsg").textContent="Đang xác thực...";
+ try{
+  if(identifier.includes("@")){
+   const {error}=await db.auth.signInWithPassword({email:identifier.toLowerCase(),password});
+   if(error)throw error;
+  }else{
+   const {data,error}=await db.functions.invoke("login-by-employee-id",{body:{employee_id:identifier,password}});
+   if(error)throw new Error(error.message||"Không gọi được chức năng đăng nhập bằng mã nhân viên.");
+   if(data?.error)throw new Error(data.error);
+   if(!data?.session?.access_token||!data?.session?.refresh_token)throw new Error("Không nhận được phiên đăng nhập hợp lệ.");
+   const {error:setError}=await db.auth.setSession({access_token:data.session.access_token,refresh_token:data.session.refresh_token});
+   if(setError)throw setError;
+  }
+  $("loginMsg").textContent="Đăng nhập thành công.";
+ }catch(err){$("loginMsg").textContent=err.message||"Đăng nhập không thành công.";}
+ finally{$("loginBtn").disabled=false;}
 };
 $("logoutBtn").onclick=()=>db.auth.signOut();
 $("addBtn").onclick=()=>currentTab==="CODE"?openCode():openTx();
@@ -821,6 +876,14 @@ $("inlineForm").addEventListener("focusout",saveTxDraft);
 window.addEventListener("pagehide",saveTxDraft);
 window.addEventListener("beforeunload",saveTxDraft);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")saveTxDraft();});
+
+$('createAccountBtn').onclick=openCreateAccount;
+$('createAccountForm').onsubmit=submitCreateAccount;
+$('cancelCreateAccount').onclick=()=>$('createAccountModal').classList.remove('open');
+$('createAccountModal').onclick=e=>{if(e.target===$('createAccountModal'))$('createAccountModal').classList.remove('open');};
+$('createSelectAll').onclick=()=>document.querySelectorAll('#createPermissionMatrix input[type=checkbox]:not(:disabled)').forEach(x=>x.checked=true);
+$('createClearAll').onclick=()=>document.querySelectorAll('#createPermissionMatrix input[type=checkbox]').forEach(x=>x.checked=false);
+
 init();
 </script>
 </body></html>
