@@ -202,7 +202,20 @@ async function init(){
 }
 async function showApp(){
  $("loginBox").classList.add("hidden");$("app").classList.remove("hidden");
- await loadMyPermissions();$("userState").textContent=isAdmin?"ADM":(session?.user?.email||"Đã đăng nhập");
+ await loadMyPermissions();
+ // Hiển thị họ tên nhân viên thay vì địa chỉ email nội bộ của tài khoản chỉ dùng ID.
+ let displayName=isAdmin?"ADM":(session?.user?.user_metadata?.full_name||"");
+ if(!isAdmin && session?.user?.id){
+  try{
+   const {data:profile}=await db.from("employee_accounts").select("full_name").eq("user_id",session.user.id).maybeSingle();
+   if(profile?.full_name?.trim()) displayName=profile.full_name.trim();
+  }catch(err){console.warn("Không đọc được tên nhân viên:",err);}
+ }
+ if(!displayName){
+  const email=session?.user?.email||"";
+  displayName=email.endsWith("@login.invalid")?"Đã đăng nhập":email;
+ }
+ $("userState").textContent=displayName;
  // Khôi phục tab cuối cùng theo từng tài khoản sau khi tải quyền.
  const savedTab=localStorage.getItem("mm_last_tab_"+(session?.user?.id||""));
  const allowedTabs=isAdmin?["STOCK","REAR","FG","WD","RMA","HISTORY","CODE","ACCOUNTS"]:PERM_TABS.filter(([key])=>myPermissions?.[key]?.view).map(([key])=>key);
