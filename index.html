@@ -316,20 +316,20 @@ function render(){
   data=stockSummary().filter(r=>(!selectedArea||r[areaKey[selectedArea]]!==0)&&(!q||String(r.model||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)));
   $("footHint").textContent=selectedArea?`Đang hiển thị tồn riêng khu vực ${selectedArea}. Chọn “Tất cả khu vực” để xem tồn tổng hợp.`:"Đang hiển thị tồn của tất cả khu vực.";
  }else if(currentTab==="PLAN"){
-  headers=["Code Rear","Q'ty"];
-  const rearTotals=new Map();
+  headers=["Model","Code Rear","Q'ty"];
+  const rearTotals=new Map(),rearModelMap=modelMap();
   productionPlans.filter(plan=>!/^UPL/i.test(String(plan.po_number||"").trim())).forEach(plan=>{
    const modelCode=String(plan.model_code||"").trim().toUpperCase();
    if(!modelCode)return;
    const rearCodes=[...new Set(codeLinks.filter(link=>String(link.code_total||"").trim().toUpperCase()===modelCode).map(link=>String(link.code||"").trim()).filter(Boolean))];
    rearCodes.forEach(rearCode=>{
-    const key=rearCode.toUpperCase();
+    const key=rearCode.toUpperCase(),rearModel=String(rearModelMap.get(rearCode)||plan.model||"").trim();
     const current=rearTotals.get(key);
-    if(current)current.qty+=n(plan.plan_qty);else rearTotals.set(key,{code:rearCode,qty:n(plan.plan_qty)});
+    if(current)current.qty+=n(plan.plan_qty);else rearTotals.set(key,{model:rearModel,code:rearCode,qty:n(plan.plan_qty)});
    });
   });
-  data=[...rearTotals.values()].map(({code,qty})=>({code,qty})).sort((a,b)=>a.code.localeCompare(b.code,undefined,{numeric:true,sensitivity:"base"})).filter(r=>!q||r.code.toLowerCase().includes(q));
-  $("footHint").textContent="Code Rear lấy từ cột Code trong BOM theo Model Code = Code tổng. Code Rear trùng (không phân biệt chữ hoa/thường) được gộp; Q'ty là tổng Plan Q'ty. Các dòng có Số PO bắt đầu bằng UPL được loại khỏi tổng hợp.";
+  data=sortByModelAZ([...rearTotals.values()]).filter(r=>!q||r.model.toLowerCase().includes(q)||r.code.toLowerCase().includes(q));
+  $("footHint").textContent="Model lấy từ cột MODEL trong BOM theo Code Rear; nếu BOM chưa có Model thì dùng Model từ KẾ HOẠCH. Code Rear trùng (không phân biệt chữ hoa/thường) được gộp; Q'ty là tổng Plan Q'ty. Sắp xếp Model A-Z. Các dòng có Số PO bắt đầu bằng UPL được loại khỏi tổng hợp.";
  }else if(currentTab==="KHOACH"){
   headers=["Master","Mã Kit","Số PO","Loại PO","Model","Model Code","Plan Q'ty","Ghi chú Planner"];
   data=productionPlans.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim())).filter(r=>!q||[r.master,r.kit_code,r.po_number,r.po_type,r.model,r.model_code,r.planner_note].some(v=>String(v??"").toLowerCase().includes(q)));
@@ -359,7 +359,7 @@ function render(){
  if(!data.length){$("tbody").innerHTML=`<tr><td class="empty" colspan="${headers.length+(["STOCK","PLAN","KHOACH","HISTORY","REAR","FG","WD","RMA"].includes(currentTab)?0:1)}">Không có dữ liệu</td></tr>`;updateStats();return}
  const cm=codeMap();
  $("tbody").innerHTML=visibleData.map(r=>{
-  if(currentTab==="PLAN")return `<tr><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(r.qty)}</b></td></tr>`;
+  if(currentTab==="PLAN")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(r.qty)}</b></td></tr>`;
   if(currentTab==="KHOACH")return `<tr><td>${esc(r.master||"")}</td><td>${esc(r.kit_code||"")}</td><td>${esc(r.po_number||"")}</td><td>${esc(r.po_type||"")}</td><td>${esc(r.model||"")}</td><td><b>${esc(r.model_code||"")}</b></td><td class="num">${fmt(r.plan_qty)}</td><td style="white-space:normal;min-width:220px">${esc(r.planner_note||"")}</td></tr>`;
   if(currentTab==="STOCK"){const selectedArea=$("areaFilter").value==="THÀNH PHẨM"?"TP":$("areaFilter").value;const vals=selectedArea?[{label:selectedArea,value:r[selectedArea==="TP"?"FG":selectedArea]}]:[{label:"REAR",value:r.REAR},{label:"TP",value:r.FG},{label:"WD",value:r.WD},{label:"RMA",value:r.RMA}];const total=selectedArea?vals[0].value:r.total;return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description)}</td>${vals.map(v=>`<td class="num">${fmt(v.value)}</td>`).join("")}<td class="num"><b>${fmt(total)}</b></td></tr>`;}
   if(["REAR","FG","WD","RMA"].includes(currentTab)){const cols=typeOptionsForArea(tabInfo[currentTab].area);return `<tr><td>${esc(r.model)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description)}</td>${cols.map(x=>`<td class="num">${fmt(r.byType[x]||0)}</td>`).join("")}<td class="num"><b>${fmt(r.total)}</b></td></tr>`;}
