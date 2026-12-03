@@ -72,6 +72,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
   <div class="topline">
     <nav class="tabs" id="tabs">
       <button class="tab active" data-tab="STOCK">TỒN</button>
+      <button class="tab" data-tab="PLAN">PLAN</button>
       <button class="tab" data-tab="REAR">REAR</button>
       <button class="tab" data-tab="FG">THÀNH PHẨM</button>
       <button class="tab" data-tab="WD">WD</button>
@@ -175,6 +176,7 @@ function typeDisplayOptionsForArea(area){
 }
 const tabInfo={
  STOCK:{title:"TỒN TỔNG HỢP",desc:"Tồn hiện tại của tất cả Code tại từng khu vực.",table:"stock_transactions"},
+ PLAN:{title:"PLAN",desc:"Khu vực lập và theo dõi kế hoạch. Chưa cấu hình các trường dữ liệu."},
  REAR:{title:"QUẢN LÝ REAR",desc:"Nhập/Xuất hàng khu vực REAR.",area:"REAR"},
  FG:{title:"QUẢN LÝ THÀNH PHẨM",desc:"Nhập/Xuất hàng khu vực THÀNH PHẨM.",area:"THÀNH PHẨM"},
  WD:{title:"QUẢN LÝ WD",desc:"Nhập/Xuất hàng khu vực WD. Loại hàng chỉ sử dụng NG.",area:"WD"},
@@ -310,6 +312,10 @@ function render(){
   headers=["MODEL","Code","Des",...(selectedArea?[selectedArea]:["REAR","TP","WD","RMA"]),"Tổng tồn"];
   data=stockSummary().filter(r=>(!selectedArea||r[areaKey[selectedArea]]!==0)&&(!q||String(r.model||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)));
   $("footHint").textContent=selectedArea?`Đang hiển thị tồn riêng khu vực ${selectedArea}. Chọn “Tất cả khu vực” để xem tồn tổng hợp.`:"Đang hiển thị tồn của tất cả khu vực.";
+ }else if(currentTab==="PLAN"){
+  headers=["PLAN"];
+  data=[];
+  $("footHint").textContent="Tab PLAN đã được tạo. Chưa có cấu hình dữ liệu kế hoạch.";
  }else if(currentTab==="CODE"){
   headers=["Code tổng","Code","Des","MODEL","Ngày tạo","Thao tác"];data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(total=>({...r,code_total:total,code_totals:totals}))}).filter(r=>!q||String(r.code_total||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||String(r.description||"").toLowerCase().includes(q)||String(r.model||"").toLowerCase().includes(q));
   $("footHint").textContent="Nhập danh mục Code trước khi nhập giao dịch kho.";
@@ -324,7 +330,7 @@ function render(){
   const from=$("dateFrom").value,to=$("dateTo").value;
   data=data.filter(r=>(!from||r.trans_date>=from)&&(!to||r.trans_date<=to));
  }
- $("thead").innerHTML="<tr>"+headers.map(h=>`<th class="${["REAR","TP","WD","RMA","Tổng tồn","Tổng","OK","NG","IQC","UPK","TP SX","TP WIP","Tổng nhập","Tổng xuất","Tồn thực tế","Q'ty"].includes(h)?"num":""}">${h}</th>`).join("")+(["STOCK","HISTORY","REAR","FG","WD","RMA"].includes(currentTab)?"":"<th>Thao tác</th>")+"</tr>";
+ $("thead").innerHTML="<tr>"+headers.map(h=>`<th class="${["REAR","TP","WD","RMA","Tổng tồn","Tổng","OK","NG","IQC","UPK","TP SX","TP WIP","Tổng nhập","Tổng xuất","Tồn thực tế","Q'ty"].includes(h)?"num":""}">${h}</th>`).join("")+(["STOCK","PLAN","HISTORY","REAR","FG","WD","RMA"].includes(currentTab)?"":"<th>Thao tác</th>")+"</tr>";
  const totalRows=data.length,totalPages=Math.max(1,Math.ceil(totalRows/pageSize));
  currentPage=Math.min(Math.max(1,currentPage),totalPages);
  const startIndex=(currentPage-1)*pageSize,visibleData=data.slice(startIndex,startIndex+pageSize);
@@ -332,7 +338,7 @@ function render(){
  $("pageInfo").textContent=totalRows?`${startIndex+1}-${Math.min(startIndex+pageSize,totalRows)} / ${totalRows} dòng`:"0 dòng";
  $("pageNumbers").textContent=`Trang ${currentPage} / ${totalPages}`;
  $("prevPage").disabled=currentPage<=1;$("nextPage").disabled=currentPage>=totalPages;
- if(!data.length){$("tbody").innerHTML=`<tr><td class="empty" colspan="${headers.length+(["STOCK","HISTORY","REAR","FG","WD","RMA"].includes(currentTab)?0:1)}">Không có dữ liệu</td></tr>`;updateStats();return}
+ if(!data.length){$("tbody").innerHTML=`<tr><td class="empty" colspan="${headers.length+(["STOCK","PLAN","HISTORY","REAR","FG","WD","RMA"].includes(currentTab)?0:1)}">Không có dữ liệu</td></tr>`;updateStats();return}
  const cm=codeMap();
  $("tbody").innerHTML=visibleData.map(r=>{
   if(currentTab==="STOCK"){const selectedArea=$("areaFilter").value==="THÀNH PHẨM"?"TP":$("areaFilter").value;const vals=selectedArea?[{label:selectedArea,value:r[selectedArea==="TP"?"FG":selectedArea]}]:[{label:"REAR",value:r.REAR},{label:"TP",value:r.FG},{label:"WD",value:r.WD},{label:"RMA",value:r.RMA}];const total=selectedArea?vals[0].value:r.total;return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description)}</td>${vals.map(v=>`<td class="num">${fmt(v.value)}</td>`).join("")}<td class="num"><b>${fmt(total)}</b></td></tr>`;}
