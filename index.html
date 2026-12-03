@@ -143,9 +143,9 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 <div class="modal" id="createAccountModal"><div class="dialog" style="width:min(980px,100%)">
 <h2>TẠO TÀI KHOẢN NHÂN VIÊN</h2><p class="hint">Tài khoản sẽ được tạo trong Supabase Authentication và liên kết hồ sơ, phân quyền.</p>
 <form id="createAccountForm"><div class="formgrid">
-<div class="field"><label>Mã nhân viên</label><input name="employee_id" required maxlength="40" placeholder="VD: 23040082"></div>
+<div class="field"><label>Mã nhân viên (không bắt buộc)</label><input name="employee_id" maxlength="40" placeholder="Nhập mã nhân viên nếu có"></div>
 <div class="field"><label>Họ và tên</label><input name="full_name" required maxlength="120"></div>
-<div class="field full"><label>Gmail đăng nhập</label><input name="email" type="email" required></div>
+<div class="field full"><label>Gmail đăng nhập (không bắt buộc)</label><input name="email" type="email" placeholder="Nhập Gmail nếu có"></div>
 <div class="field"><label>Mật khẩu ban đầu</label><input value="123456" readonly></div>
 <div class="field"><label>Trạng thái</label><input value="Đang hoạt động" readonly></div></div>
 <div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="createSelectAll">Chọn tất cả quyền</button><button type="button" class="secondary" id="createClearAll">Bỏ tất cả quyền</button></div>
@@ -797,7 +797,9 @@ async function submitCreateAccount(e){
  e.preventDefault();if(!isAdmin)return;
  const f=new FormData(e.target);
  const payload={employee_id:String(f.get('employee_id')||'').trim(),full_name:String(f.get('full_name')||'').trim(),email:String(f.get('email')||'').trim().toLowerCase(),password:'123456',permissions:readCreatePermissionMatrix()};
- if(!payload.employee_id||!payload.full_name||!payload.email){notify('Vui lòng nhập đủ mã nhân viên, họ tên và Gmail.',true);return;}
+ if(!payload.employee_id&&!payload.email){notify('Vui lòng nhập ít nhất Mã nhân viên hoặc Gmail.',true);return;}
+ if(!payload.full_name){notify('Vui lòng nhập họ và tên nhân viên.',true);return;}
+ if(payload.email&&!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(payload.email)){notify('Gmail không hợp lệ.',true);return;}
  $('submitCreateAccount').disabled=true;
  try{
   const {data,error}=await db.functions.invoke('admin-create-employee',{body:payload});
