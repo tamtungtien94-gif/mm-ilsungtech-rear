@@ -289,6 +289,8 @@ function formatDateTime(value){
  return d.toLocaleString("vi-VN",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
 }
 const REAR_REMARK_OPTIONS=["Nhận SEVT","Cấp Sx","Cấp IQC","RT SEVT","Nhận RT ELEN","Nhận RT SRTECH","Nhận RT SUB SEVT"];
+const RMA_VENDOR_OPTIONS=["CNC 1G","CNC 3G","CNC 4G","CNC Assy G","BYD","EVERWIN","LENS","TONGDA","LUXCASE","VITALINK","UIL","SAMKWANG","INTOPS","SEOWON"];
+const RMA_PURPOSE_OPTIONS=["Xuất RMA","Nhập WIP","Nhập Sản xuất","Vendor Support","Đổi Ngang"];
 
 function stockSummary(){
  const cm=codeMap(),mm=modelMap(),map=new Map();
@@ -467,7 +469,7 @@ function openTx(row=null,restoreDraft=true){
  field("Loại","item_type","text",row?.item_type||typeOptionsForArea(area)[0],true,typeOptionsForArea(area))+
  field("Tình trạng","movement","text",row?.movement||(typeof can==="function"&&!can(currentTab,"in")&&can(currentTab,"out")?"Xuất":"Nhập"),true,(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
  (area==="REAR"?`<div class="field"><label>Remark (bắt buộc)</label><input name="remark" list="rearRemarkOptions" value="${esc(row?.remark||"")}" required placeholder="Chọn trong danh sách hoặc nhập nội dung khác"><datalist id="rearRemarkOptions">${REAR_REMARK_OPTIONS.map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>`:field("Remark","remark","text",row?.remark||"",false))+
- (area==="RMA"?field("Vendor","vendor","text",row?.vendor||"",false):"")+
+ (area==="RMA"?field("Vendor","vendor","text",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Mục Đích","remark","text",row?.remark||RMA_PURPOSE_OPTIONS[0],false,[...new Set([...RMA_PURPOSE_OPTIONS,...(row?.remark&&!RMA_PURPOSE_OPTIONS.includes(row.remark)?[row.remark]:[])])]):"")+
  (area==="WD"?field("Vendor","vendor","text",row?.vendor||"",false)+field("Số Box","box_number","text",row?.box_number||"",false):"")+
  `<input type="hidden" name="area" value="${esc(area)}">`;
  bindAutocomplete($("inlineFields"));
@@ -534,7 +536,7 @@ function templateRows(){
  let headers=noTotal?["Code","Q'ty","Loại","Tình trạng","Remark"]:["Code","Code tổng","Q'ty","Loại","Tình trạng","Remark"];
  const defaultType=typeOptionsForArea(a)[0];
  let rows=noTotal?[["GH02-29024A",1,defaultType,"Nhập",a==="REAR"?"Nhận SEVT":"Ghi chú"]]:[["GH02-29024A","CT001",1,defaultType,"Nhập","Ghi chú"]];
- if(a==="RMA"){headers.push("Vendor");rows=rows.map(r=>[...r,"Vendor A"]);}
+ if(a==="RMA"){headers[4]="Mục Đích";headers.push("Vendor");rows=rows.map(r=>[...r.slice(0,4),RMA_PURPOSE_OPTIONS[0],RMA_VENDOR_OPTIONS[0]]);}
  if(a==="WD"){headers.push("Vendor","Số Box");rows=rows.map(r=>[...r,"Vendor A","BOX-001"]);}
  return {name:"Mau_"+a.replaceAll(" ","_"),headers,rows};
 }
@@ -564,7 +566,7 @@ function exportExcel(){
  else data=transactions.filter(r=>currentTab==="HISTORY"||r.area===tabInfo[currentTab].area).map(r=>({
   "Ngày giờ":formatDateTime(r.created_at||r.trans_date),Khu_vực:r.area,Code:r.code,
   ...(currentTab!=="HISTORY"&&["REAR","WD","RMA"].includes(currentTab)?{}:{"Code tổng":r.code_total||""}),
-  "Q'ty":r.qty,Loại:r.item_type,Tình_trạng:r.movement,Remark:r.remark||"",
+  "Q'ty":r.qty,Loại:r.item_type,Tình_trạng:r.movement,...(r.area==="RMA"?{"Mục Đích":r.remark||""}:{Remark:r.remark||""}),
   ...(r.area==="RMA"||r.area==="WD"?{Vendor:r.vendor||""}:{}),
   ...(r.area==="WD"?{"Số Box":r.box_number||""}:{})
  }));
@@ -692,7 +694,7 @@ async function importExcel(file){
    const qty=parseExcelQty(excelValue(r,["Q'ty","Qty","Quantity","So luong"]));
    const item_type=String(excelValue(r,["Loại","Type","item_type"])||typeOptionsForArea(area)[0]).trim().toUpperCase();
    const movement=normalizeMovement(excelValue(r,["Tình trạng","Tình_trạng","Movement","movement"])||"Nhập");
-   const remark=String(excelValue(r,["Remark","Ghi chú","Note"])||"");
+   const remark=String(excelValue(r,area==="RMA"?["Mục Đích","Muc Dich","Remark","Ghi chú","Note"]:["Remark","Ghi chú","Note"])||"").trim();
    const vendor=String(excelValue(r,["Vendor","Nhà cung cấp"])||"").trim();
    const box_number=String(excelValue(r,["Số Box","So Box","Box","Box Number"])||"").trim();
    const code_total=String(excelValue(r,["Code tổng","Code Tong","code_total"])||"").trim().toUpperCase();
@@ -701,6 +703,8 @@ async function importExcel(file){
    if(!typeOptionsForArea(area).includes(item_type)){errors.push("Dòng "+rowNo+": Loại "+item_type+" không hợp lệ. Chỉ nhận "+typeOptionsForArea(area).join("/ ")+".");return;}
    if(!movement){errors.push("Dòng "+rowNo+": Tình trạng phải là Nhập hoặc Xuất.");return;}
    if(area==="REAR"&&!remark.trim()){errors.push("Dòng "+rowNo+": REAR bắt buộc có Remark.");return;}
+   if(area==="RMA"&&vendor&&!RMA_VENDOR_OPTIONS.includes(vendor)){errors.push("Dòng "+rowNo+": Vendor RMA không hợp lệ: "+vendor+".");return;}
+   if(area==="RMA"&&remark&&!RMA_PURPOSE_OPTIONS.includes(remark)){errors.push("Dòng "+rowNo+": Mục Đích RMA không hợp lệ: "+remark+".");return;}
    const requiredAction=movement==="Nhập"?"in":"out";
    if(!can(currentTab,requiredAction)){errors.push("Dòng "+rowNo+": tài khoản không có quyền "+movement+" tại "+currentTab+".");return;}
    batch.push({area,trans_date:today(),code_total,code,qty,item_type,movement,remark,...((area==="WD"||area==="RMA")?{vendor}:{}),...(area==="WD"?{box_number}:{})});
