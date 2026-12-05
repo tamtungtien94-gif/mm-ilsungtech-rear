@@ -74,6 +74,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       <button class="tab active" data-tab="STOCK">TỒN</button>
       <button class="tab" data-tab="PLAN">PLAN</button>
       <button class="tab" data-tab="REAR">REAR</button>
+      <button class="tab" data-tab="IQC">IQC</button>
       <button class="tab" data-tab="FG">THÀNH PHẨM</button>
       <button class="tab" data-tab="WD">WD</button>
       <button class="tab" data-tab="RMA">RMA</button>
@@ -109,6 +110,13 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       <div class="entry-head"><div><h3 id="entryTitle">Nhập giao dịch</h3><p class="hint">Nhập thông tin trực tiếp tại đây. Bản nháp tự lưu trên trình duyệt, kể cả khi cập nhật website hoặc nhấn Ctrl+F5.</p></div><button type="button" class="secondary" id="clearEntryBtn">Làm mới form</button></div>
       <form id="inlineForm"><div id="inlineFields" class="inline-grid"></div><div class="entry-actions"><button type="submit">Lưu dữ liệu</button></div></form>
     </div>
+    <section class="panel hidden" id="handoverPanel" style="margin:14px 0">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div><h3 style="margin:0">GIAO NHẬN REAR ↔ IQC</h3><p class="hint">Theo dõi các Code REAR xuất cấp IQC và giao dịch nhận tương ứng tại IQC.</p></div>
+        <span class="badge">Tự động liên kết</span>
+      </div>
+      <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Ngày</th><th>Code</th><th>Q'ty giao</th><th>REAR</th><th>IQC</th><th>Trạng thái</th></tr></thead><tbody id="handoverBody"></tbody></table></div>
+    </section>
     <div class="toolbar">
       <input id="search" type="search" placeholder="Tìm theo Code hoặc mô tả..."><select id="planDateFilter" class="hidden" title="Chọn ngày kế hoạch"></select>
       <select id="areaFilter"><option value="">Tất cả khu vực</option><option>REAR</option><option value="THÀNH PHẨM">TP</option><option>WD</option><option>RMA</option></select>
@@ -164,6 +172,7 @@ const areas={REAR:"REAR",FG:"THÀNH PHẨM",WD:"WD",RMA:"RMA"};
 const typeOptions=["OK","NG","TP SX","TP WIP","IQC","UPK"];
 function typeOptionsForArea(area){
  if(area==="REAR")return ["OK","IQC","UPK"];
+ if(area==="IQC")return ["OK","NG","IQC"];
  if(area==="THÀNH PHẨM")return ["TP SX","TP WIP"];
  // Quy tắc mới: WD và RMA chỉ cho phép tạo giao dịch loại NG.
  if(area==="WD"||area==="RMA")return ["NG"];
@@ -179,6 +188,7 @@ const tabInfo={
  STOCK:{title:"TỒN TỔNG HỢP",desc:"Tồn hiện tại của tất cả Code tại từng khu vực.",table:"stock_transactions"},
  PLAN:{title:"PLAN",desc:"Tổng hợp Code Rear theo Model Code từ kế hoạch sản xuất và BOM."},
  REAR:{title:"QUẢN LÝ REAR",desc:"Nhập/Xuất hàng khu vực REAR.",area:"REAR"},
+ IQC:{title:"QUẢN LÝ IQC",desc:"Nhập/Xuất hàng khu vực IQC; nhận tự động các Code được REAR xuất với Remark Cấp IQC.",area:"IQC"},
  FG:{title:"QUẢN LÝ THÀNH PHẨM",desc:"Nhập/Xuất hàng khu vực THÀNH PHẨM.",area:"THÀNH PHẨM"},
  WD:{title:"QUẢN LÝ WD",desc:"Nhập/Xuất hàng khu vực WD. Loại hàng chỉ sử dụng NG.",area:"WD"},
  RMA:{title:"QUẢN LÝ RMA",desc:"Nhập/Xuất hàng khu vực RMA. Loại hàng chỉ sử dụng NG.",area:"RMA"},
@@ -263,11 +273,12 @@ document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.datas
  $("title").textContent=tabInfo[tab].title;$("desc").textContent=tabInfo[tab].desc;
  $("planDateFilter").classList.toggle("hidden",!["PLAN","KHOACH"].includes(tab));
  $("areaFilter").classList.toggle("hidden",!["STOCK","HISTORY"].includes(tab));
- $("typeFilter").classList.toggle("hidden",!["STOCK","HISTORY","REAR","FG","WD","RMA"].includes(tab));
+ $("typeFilter").classList.toggle("hidden",!["STOCK","HISTORY","REAR","IQC","FG","WD","RMA"].includes(tab));
  $("dateFrom").classList.toggle("hidden",tab!=="HISTORY");$("dateTo").classList.toggle("hidden",tab!=="HISTORY");
- $("addBtn").classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY"||["REAR","FG","WD","RMA"].includes(tab));
- $("entryPanel").classList.toggle("hidden",!["REAR","FG","WD","RMA"].includes(tab));
- if(["REAR","FG","WD","RMA"].includes(tab)) openTx(null);
+ $("addBtn").classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY"||["REAR","IQC","FG","WD","RMA"].includes(tab));
+ $("entryPanel").classList.toggle("hidden",!["REAR","IQC","FG","WD","RMA"].includes(tab));
+ $("handoverPanel").classList.toggle("hidden",!["REAR","IQC"].includes(tab));
+ if(["REAR","IQC","FG","WD","RMA"].includes(tab)) openTx(null);
  $("templateBtn").classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY");
  $("excelFile").disabled=tab==="STOCK"||tab==="HISTORY";
  $("actions").querySelector('label[for="excelFile"]').classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY");
@@ -378,14 +389,27 @@ function render(){
   if(currentTab==="STOCK"){const selectedArea=$("areaFilter").value==="THÀNH PHẨM"?"TP":$("areaFilter").value;const vals=selectedArea?[{label:selectedArea,value:r[selectedArea==="TP"?"FG":selectedArea]}]:[{label:"REAR",value:r.REAR},{label:"TP",value:r.FG},{label:"WD",value:r.WD},{label:"RMA",value:r.RMA}];const total=selectedArea?vals[0].value:r.total;return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description)}</td>${vals.map(v=>`<td class="num">${fmt(v.value)}</td>`).join("")}<td class="num"><b>${fmt(total)}</b></td></tr>`;}
   if(["REAR","FG","WD","RMA"].includes(currentTab)){const cols=typeOptionsForArea(tabInfo[currentTab].area);return `<tr><td>${esc(r.model)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description)}</td>${cols.map(x=>`<td class="num">${fmt(r.byType[x]||0)}</td>`).join("")}<td class="num"><b>${fmt(r.total)}</b></td></tr>`;}
   if(currentTab==="CODE")return `<tr><td>${esc(r.code_total||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description)}</td><td>${esc(r.model||"")}</td><td>${esc((r.created_at||"").slice(0,10))}</td><td>${can("CODE","edit")?`<button class="secondary" data-edit-code="${esc(r.code)}">Sửa</button>`:""} ${can("CODE","delete")?`<button class="danger" data-del-code="${esc(r.code)}">Xóa</button>`:""}</td></tr>`;
-  const noTotal=["REAR","WD","RMA"].includes(currentTab);
+  const noTotal=["REAR","IQC","WD","RMA"].includes(currentTab);
   return `<tr><td>${esc(currentTab==="HISTORY"?formatDateTime(r.created_at||r.trans_date):r.trans_date)}</td><td>${esc(r.area)}</td><td><b>${esc(r.code)}</b></td>${noTotal?"":`<td>${esc(r.code_total||"")}</td>`}<td>${esc(cm.get(r.code)||"")}</td><td class="num">${fmt(r.qty)}</td><td>${esc(r.item_type)}</td><td><span class="badge ${r.movement==="Nhập"?"in":"out"}">${esc(r.movement)}</span></td><td>${esc(r.remark)}</td>${currentTab==="HISTORY"?`<td>${esc(r.vendor||"")}</td><td>${esc(r.box_number||"")}</td>`:""}${currentTab==="HISTORY"?"":`<td>${can(currentTab,"edit")?`<button class="secondary" data-edit-tx="${r.id}">Sửa</button>`:""} ${can(currentTab,"delete")?`<button class="danger" data-del-tx="${r.id}">Xóa</button>`:""}</td>`}</tr>`;
  }).join("");
  document.querySelectorAll("[data-edit-code]").forEach(b=>b.onclick=()=>openCode(codes.find(x=>x.code===b.dataset.editCode)));
  document.querySelectorAll("[data-del-code]").forEach(b=>b.onclick=()=>deleteCode(b.dataset.delCode));
- document.querySelectorAll("[data-edit-tx]").forEach(b=>b.onclick=()=>openTx(transactions.find(x=>x.id===b.dataset.editTx)));
+ document.querySelectorAll("[data-edit-tx]").forEach(b=>b.onclick=()=>{const row=transactions.find(x=>x.id===b.dataset.editTx);if(row?.transfer_ref){notify("Giao dịch đã liên kết REAR ↔ IQC. Không sửa riêng một phía để tránh lệch số liệu.",true);return;}openTx(row)});
  document.querySelectorAll("[data-del-tx]").forEach(b=>b.onclick=()=>deleteTx(b.dataset.delTx));
+ renderHandoverPanel();
  updateStats();
+}
+function renderHandoverPanel(){
+ const panel=$("handoverPanel");if(!panel)return;
+ if(!["REAR","IQC"].includes(currentTab)){panel.classList.add("hidden");return;}
+ panel.classList.remove("hidden");
+ const transfers=transactions.filter(t=>t.transfer_ref&&t.area==="REAR"&&t.movement==="Xuất"&&String(t.remark||"").trim().toLowerCase()==="cấp iqc");
+ const body=$("handoverBody");
+ if(!transfers.length){body.innerHTML='<tr><td class="empty" colspan="6">Chưa có giao dịch cấp IQC từ REAR</td></tr>';return;}
+ body.innerHTML=transfers.map(t=>{
+  const received=transactions.find(x=>x.transfer_ref===t.transfer_ref&&x.area==="IQC"&&x.movement==="Nhập");
+  return `<tr><td>${esc(t.trans_date)}</td><td><b>${esc(t.code)}</b></td><td class="num">${fmt(t.qty)}</td><td>${esc(t.remark||"")}</td><td>${received?`Đã nhận · ${fmt(received.qty)}`:"Chưa ghi nhận"}</td><td><span class="badge ${received?"in":"out"}">${received?"Đã chuyển":"Chờ nhận"}</span></td></tr>`;
+ }).join("");
 }
 function updateStats(){
  const s=stockSummary();
@@ -461,7 +485,7 @@ function openTx(row=null,restoreDraft=true){
  if(row?!can(currentTab,"edit"):!(can(currentTab,"in")||can(currentTab,"out"))){notify("Bạn không có quyền thao tác giao dịch này.",true);return;}
  editId=row?.id||null;const area=row?.area||tabInfo[currentTab].area;
  $("entryTitle").textContent=row?"Sửa giao dịch "+area:"Nhập giao dịch "+area;
- const showTotal=! ["REAR","WD","RMA"].includes(currentTab);
+ const showTotal=! ["REAR","IQC","WD","RMA"].includes(currentTab);
  $("inlineFields").innerHTML=field("Ngày","trans_date","date",row?.trans_date||today())+
  autocompleteField("Code","code",row?.code||"","code")+
  (showTotal?autocompleteField("Code tổng","code_total",row?.code_total||"","total"):"")+
@@ -513,7 +537,7 @@ async function saveForm(e){
   if(totals.length){const {error:linkError}=await db.from("code_total_links").upsert(totals.map(code_total=>({code_total,code:target})),{onConflict:"code_total,code"});if(linkError){notify(linkError.message,true);return}}
   result={error:null};
  }else{
-  v.qty=n(v.qty);v.code=v.code.trim().toUpperCase();v.area=v.area;if(!Number.isFinite(v.qty)||v.qty<=0){notify("Q'ty phải là số lớn hơn 0.",true);return}if(v.area==="REAR"&&!String(v.remark||"").trim()){notify("Tab REAR bắt buộc nhập Remark trước khi nhập/xuất.",true);return}if(["REAR","WD","RMA"].includes(v.area))v.code_total="";
+  v.qty=n(v.qty);v.code=v.code.trim().toUpperCase();v.area=v.area;if(!Number.isFinite(v.qty)||v.qty<=0){notify("Q'ty phải là số lớn hơn 0.",true);return}if(v.area==="REAR"&&!String(v.remark||"").trim()){notify("Tab REAR bắt buộc nhập Remark trước khi nhập/xuất.",true);return}if(["REAR","IQC","WD","RMA"].includes(v.area))v.code_total="";
   const exists=codes.some(c=>c.code===v.code);
   if(!exists){notify("Code chưa có trong tab CODE. Hãy nhập danh mục Code trước.",true);return}
   if(v.area==="THÀNH PHẨM"&&v.movement==="Xuất"){
@@ -524,7 +548,23 @@ async function saveForm(e){
    if(available<=0){notify(`Không có tồn loại ${v.item_type} cho Code ${v.code}. Chọn đúng loại đang có tồn.`,true);return}
    if(v.qty>available){notify(`Không đủ tồn loại ${v.item_type}. Hiện còn ${fmt(available)}, bạn đang xuất ${fmt(v.qty)}.`,true);return}
   }
-  result=editId?await db.from("stock_transactions").update(v).eq("id",editId):await db.from("stock_transactions").insert(v);
+  if(editId){
+   result=await db.from("stock_transactions").update(v).eq("id",editId);
+  }else if(v.area==="REAR"&&v.movement==="Xuất"&&String(v.remark||"").trim().toLowerCase()==="cấp iqc"){
+   const transferRef=(crypto.randomUUID?crypto.randomUUID():("IQC-"+Date.now()+"-"+Math.random().toString(36).slice(2)));
+   const rearRow={...v,transfer_ref:transferRef};
+   result=await db.from("stock_transactions").insert(rearRow);
+   if(!result.error){
+    const iqcRow={...v,area:"IQC",movement:"Nhập",remark:"Nhận từ REAR",transfer_ref:transferRef,vendor:null,box_number:null};
+    const received=await db.from("stock_transactions").insert(iqcRow);
+    if(received.error){
+     await db.from("stock_transactions").delete().eq("transfer_ref",transferRef);
+     result={error:new Error("Không tạo được giao dịch nhận IQC; giao dịch xuất REAR đã được hoàn tác. "+received.error.message)};
+    }
+   }
+  }else{
+   result=await db.from("stock_transactions").insert(v);
+  }
  }
  if(result.error){notify(result.error.message,true);return}
  if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area;clearTxDraft(savedArea);editId=null;openTx(null,false)}notify("Đã lưu dữ liệu.");await loadAll();
@@ -532,7 +572,7 @@ async function saveForm(e){
 function templateRows(){
  if(currentTab==="KHOACH")return {name:"Mau_KE_HOACH",headers:["Plan Date","Mã Kit","Số PO","Loại PO","Model","Model Code","Plan Q'ty","Đã SX","Remain","Plan Start","Plan End","Master Line","Line ấn định","Plan Status","Ghi chú Planner"],rows:[["2026-12-04","KIT001","PO001","MP","S958","CT001",100,0,100,"08:00","20:00","LINE-A","LINE-A","PLAN","Ghi chú kế hoạch"]]};
  const a=tabInfo[currentTab].area;
- const noTotal=["REAR","WD","RMA"].includes(currentTab);
+ const noTotal=["REAR","IQC","WD","RMA"].includes(currentTab);
  let headers=noTotal?["Code","Q'ty","Loại","Tình trạng","Remark"]:["Code","Code tổng","Q'ty","Loại","Tình trạng","Remark"];
  const defaultType=typeOptionsForArea(a)[0];
  let rows=noTotal?[["GH02-29024A",1,defaultType,"Nhập",a==="REAR"?"Nhận SEVT":"Ghi chú"]]:[["GH02-29024A","CT001",1,defaultType,"Nhập","Ghi chú"]];
@@ -565,7 +605,7 @@ function exportExcel(){
  else if(currentTab==="CODE")data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(code_total=>({"Code tổng":code_total,Code:r.code,Des:r.description,MODEL:r.model||""}))});
  else data=transactions.filter(r=>currentTab==="HISTORY"||r.area===tabInfo[currentTab].area).map(r=>({
   "Ngày giờ":formatDateTime(r.created_at||r.trans_date),Khu_vực:r.area,Code:r.code,
-  ...(currentTab!=="HISTORY"&&["REAR","WD","RMA"].includes(currentTab)?{}:{"Code tổng":r.code_total||""}),
+  ...(currentTab!=="HISTORY"&&["REAR","IQC","WD","RMA"].includes(currentTab)?{}:{"Code tổng":r.code_total||""}),
   "Q'ty":r.qty,Loại:r.item_type,Tình_trạng:r.movement,...(r.area==="RMA"?{"Mục Đích":r.remark||""}:{Remark:r.remark||""}),
   ...(r.area==="RMA"||r.area==="WD"?{Vendor:r.vendor||""}:{}),
   ...(r.area==="WD"?{"Số Box":r.box_number||""}:{})
@@ -726,7 +766,7 @@ async function importExcel(file){
 }
 
 const ADMIN_EMAIL="tamtungtien95@gmail.com";
-const PERM_TABS=[ ["STOCK","TỒN"],["REAR","REAR"],["FG","THÀNH PHẨM"],["WD","WD"],["RMA","RMA"],["HISTORY","LỊCH SỬ"],["CODE","BOM"],["KHOACH","KẾ HOẠCH"] ];
+const PERM_TABS=[ ["STOCK","TỒN"],["REAR","REAR"],["IQC","IQC"],["FG","THÀNH PHẨM"],["WD","WD"],["RMA","RMA"],["HISTORY","LỊCH SỬ"],["CODE","BOM"],["KHOACH","KẾ HOẠCH"] ];
 const PERM_ACTIONS=[["view","Xem"],["in","Nhập"],["out","Xuất"],["edit","Sửa"],["delete","Xóa"],["excel","Excel"],["add","Thêm"]];
 let isAdmin=false, myPermissions={}, accountCache=[], editingAccountId=null, editingAccountRow=null, editingAccountMode="edit";
 function can(tab,action){return isAdmin||myPermissions?.[tab]?.[action]===true;}
@@ -869,7 +909,7 @@ async function toggleAccount(userId){
  notify(`Đã ${active?'mở khóa':'khóa'} tài khoản ${row.employee_id}.`);await loadAccounts();
 }
 function updatePermissionControls(){
- const tab=currentTab,areaTab=["REAR","FG","WD","RMA"].includes(tab);
+ const tab=currentTab,areaTab=["REAR","IQC","FG","WD","RMA"].includes(tab);
  const canAdd=tab==="CODE"?can("CODE","add"):(tab==="KHOACH"?false:(areaTab&&(can(tab,"in")||can(tab,"out"))));
  $("addBtn").classList.toggle("hidden",!canAdd);
  $("exportBtn").classList.toggle("hidden",!can(tab,"excel"));
