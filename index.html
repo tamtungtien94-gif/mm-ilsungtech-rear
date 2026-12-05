@@ -555,7 +555,7 @@ async function saveForm(e){
    const rearRow={...v,transfer_ref:transferRef};
    result=await db.from("stock_transactions").insert(rearRow);
    if(!result.error){
-    const iqcRow={...v,area:"IQC",movement:"Nhập",remark:"Nhận từ REAR",transfer_ref:transferRef,vendor:null,box_number:null};
+    const iqcRow={...v,area:"IQC",movement:"Nhập",remark:"Nhận từ REAR",transfer_ref:transferRef};
     const received=await db.from("stock_transactions").insert(iqcRow);
     if(received.error){
      await db.from("stock_transactions").delete().eq("transfer_ref",transferRef);
