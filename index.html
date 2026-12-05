@@ -171,8 +171,8 @@ const $=id=>document.getElementById(id);
 const areas={REAR:"REAR",FG:"THÀNH PHẨM",WD:"WD",RMA:"RMA"};
 const typeOptions=["OK","NG","TP SX","TP WIP","IQC","UPK"];
 function typeOptionsForArea(area){
- if(area==="REAR")return ["OK","IQC","UPK"];
- if(area==="IQC")return ["OK","IQC","UPK"];
+ const iqcSupportedTypes=["OK","Đầu Chuyền","NG","TP SX","TP WIP","IQC"];
+ if(area==="REAR"||area==="IQC")return iqcSupportedTypes;
  if(area==="THÀNH PHẨM")return ["TP SX","TP WIP"];
  // Quy tắc mới: WD và RMA chỉ cho phép tạo giao dịch loại NG.
  if(area==="WD"||area==="RMA")return ["NG"];
@@ -362,7 +362,7 @@ function render(){
  }else if(currentTab==="CODE"){
   headers=["Code tổng","Code","Des","MODEL","Ngày tạo","Thao tác"];data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(total=>({...r,code_total:total,code_totals:totals}))}).filter(r=>!q||String(r.code_total||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||String(r.description||"").toLowerCase().includes(q)||String(r.model||"").toLowerCase().includes(q));
   $("footHint").textContent="Nhập danh mục Code trước khi nhập giao dịch kho.";
- }else if(["REAR","FG","WD","RMA"].includes(currentTab)){
+ }else if(["REAR","IQC","FG","WD","RMA"].includes(currentTab)){
   const cols=typeDisplayOptionsForArea(tabInfo[currentTab].area);
   headers=["MODEL","Code","Des",...cols,"Tổng"];
   data=areaStockSummary(currentTab).filter(r=>(!q||r.model.toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q))&&(!typ||cols.includes(typ)));
@@ -373,7 +373,7 @@ function render(){
   const from=$("dateFrom").value,to=$("dateTo").value;
   data=data.filter(r=>(!from||r.trans_date>=from)&&(!to||r.trans_date<=to));
  }
- $("thead").innerHTML="<tr>"+headers.map(h=>`<th class="${["REAR","TP","WD","RMA","Tổng tồn","Tổng","OK","NG","IQC","UPK","TP SX","TP WIP","Tổng nhập","Tổng xuất","Tồn thực tế","Q'ty"].includes(h)?"num":""}">${h}</th>`).join("")+(["STOCK","PLAN","KHOACH","HISTORY","REAR","FG","WD","RMA"].includes(currentTab)?"":"<th>Thao tác</th>")+"</tr>";
+ $("thead").innerHTML="<tr>"+headers.map(h=>`<th class="${["REAR","TP","WD","RMA","Tổng tồn","Tổng","OK","NG","IQC","UPK","TP SX","TP WIP","Tổng nhập","Tổng xuất","Tồn thực tế","Q'ty"].includes(h)?"num":""}">${h}</th>`).join("")+(["STOCK","PLAN","KHOACH","HISTORY","REAR","IQC","FG","WD","RMA"].includes(currentTab)?"":"<th>Thao tác</th>")+"</tr>";
  const totalRows=data.length,totalPages=Math.max(1,Math.ceil(totalRows/pageSize));
  currentPage=Math.min(Math.max(1,currentPage),totalPages);
  const startIndex=(currentPage-1)*pageSize,visibleData=data.slice(startIndex,startIndex+pageSize);
@@ -381,7 +381,7 @@ function render(){
  $("pageInfo").textContent=totalRows?`${startIndex+1}-${Math.min(startIndex+pageSize,totalRows)} / ${totalRows} dòng`:"0 dòng";
  $("pageNumbers").textContent=`Trang ${currentPage} / ${totalPages}`;
  $("prevPage").disabled=currentPage<=1;$("nextPage").disabled=currentPage>=totalPages;
- if(!data.length){$("tbody").innerHTML=`<tr><td class="empty" colspan="${headers.length+(["STOCK","PLAN","KHOACH","HISTORY","REAR","FG","WD","RMA"].includes(currentTab)?0:1)}">Không có dữ liệu</td></tr>`;updateStats();return}
+ if(!data.length){$("tbody").innerHTML=`<tr><td class="empty" colspan="${headers.length+(["STOCK","PLAN","KHOACH","HISTORY","REAR","IQC","FG","WD","RMA"].includes(currentTab)?0:1)}">Không có dữ liệu</td></tr>`;updateStats();return}
  const cm=codeMap();
  $("tbody").innerHTML=visibleData.map(r=>{
   if(currentTab==="PLAN")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(r.qty)}</b></td></tr>`;
