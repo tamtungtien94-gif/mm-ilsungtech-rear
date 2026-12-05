@@ -172,7 +172,7 @@ const areas={REAR:"REAR",FG:"THÀNH PHẨM",WD:"WD",RMA:"RMA"};
 const typeOptions=["OK","NG","TP SX","TP WIP","IQC","UPK"];
 function typeOptionsForArea(area){
  if(area==="REAR")return ["OK","IQC","UPK"];
- if(area==="IQC")return ["OK","NG","IQC"];
+ if(area==="IQC")return ["OK","IQC","UPK"];
  if(area==="THÀNH PHẨM")return ["TP SX","TP WIP"];
  // Quy tắc mới: WD và RMA chỉ cho phép tạo giao dịch loại NG.
  if(area==="WD"||area==="RMA")return ["NG"];
