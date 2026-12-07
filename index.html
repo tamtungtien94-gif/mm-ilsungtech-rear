@@ -306,7 +306,7 @@ const RMA_PURPOSE_OPTIONS=["Xuất RMA","Nhập WIP","Nhập Sản xuất","Vend
 
 function stockSummary(){
  const cm=codeMap(),mm=modelMap(),map=new Map();
- transactions.filter(t=>!(t.area==="IQC"&&t.transfer_status==="pending")).forEach(t=>{
+ transactions.filter(t=>t.transfer_status!=="pending").forEach(t=>{
   const key=t.code;if(!map.has(key))map.set(key,{model:mm.get(key)||"",code:key,description:cm.get(key)||"",REAR:0,IQC:0,FG:0,WD:0,RMA:0,total:0});
   const row=map.get(key),a=t.area==="THÀNH PHẨM"?"FG":t.area;row[a]+=signed(t);row.total+=signed(t);
  });
@@ -315,7 +315,7 @@ function stockSummary(){
 function areaStockSummary(tab){
  const area=tabInfo[tab]?.area;if(!area)return [];
  const grouped=new Map(),cm=codeMap(),mm=modelMap(),types=typeDisplayOptionsForArea(area);
- transactions.filter(t=>t.area===area&&types.includes(t.item_type)&&!(t.area==="IQC"&&t.transfer_status==="pending")).forEach(t=>{
+ transactions.filter(t=>t.area===area&&types.includes(t.item_type)&&t.transfer_status!=="pending").forEach(t=>{
   if(!grouped.has(t.code))grouped.set(t.code,{model:mm.get(t.code)||"",code:t.code,description:cm.get(t.code)||"",byType:Object.fromEntries(types.map(x=>[x,0])),total:0});
   const row=grouped.get(t.code);row.byType[t.item_type]=(row.byType[t.item_type]||0)+signed(t);row.total+=signed(t);
  });
