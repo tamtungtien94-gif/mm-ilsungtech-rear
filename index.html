@@ -287,7 +287,7 @@ document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.datas
  if(tab==="IQC") iqcSubTab="XUAT";
  document.querySelectorAll("[data-iqc-subtab]").forEach(b=>b.classList.toggle("active",b.dataset.iqcSubtab===iqcSubTab));
  $("entryPanel").classList.toggle("hidden",!["REAR","FG","WD","RMA"].includes(tab)&&!(tab==="IQC"&&iqcSubTab==="XUAT"));
- $("handoverPanel").classList.toggle("hidden",!(tab==="REAR"||tab==="RMA"||(tab==="IQC"&&iqcSubTab==="GIAO_DICH")));
+ $("handoverPanel").classList.toggle("hidden",!(tab==="REAR"||(tab==="IQC"&&iqcSubTab==="GIAO_DICH")));
  if(["REAR","IQC","FG","WD","RMA"].includes(tab)) openTx(null);
  $("templateBtn").classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY");
  $("excelFile").disabled=tab==="STOCK"||tab==="HISTORY";
@@ -437,7 +437,7 @@ function render(){
 }
 function renderHandoverPanel(){
  const panel=$("handoverPanel");if(!panel)return;
- if(!["REAR","IQC","RMA"].includes(currentTab)){panel.classList.add("hidden");return;}
+ if(!["REAR","IQC"].includes(currentTab)){panel.classList.add("hidden");return;}
  panel.classList.remove("hidden");
  const body=$("handoverBody");
  const panelTitle=panel.querySelector("h3");const panelHint=panel.querySelector(".hint");const panelBadge=panel.querySelector(".badge");
@@ -455,13 +455,6 @@ function renderHandoverPanel(){
   returning.forEach(t=>{
    const rearReceipt=transactions.find(x=>x.transfer_ref===t.transfer_ref&&x.area==="REAR"&&x.movement==="Nhập");
    if(!rearReceipt||rearReceipt.transfer_status==="pending")rows.push({date:t.trans_date,code:t.code,qty:t.qty,direction:"IQC → REAR",status:"Chờ REAR xác nhận",action:""});
-  });
- }else if(currentTab==="RMA"){
-  rmaTransfers.forEach(t=>{
-   const receipt=transactions.find(x=>x.transfer_ref===t.transfer_ref&&x.area==="RMA"&&x.movement==="Nhập");
-   const confirmed=receipt&&receipt.transfer_status!=="pending";
-   const action=receipt&&!confirmed&&can("RMA","edit")?`<button type="button" data-confirm-rma="${esc(receipt.id)}">RMA xác nhận</button>`:"";
-   if(!confirmed)rows.push({date:t.trans_date,code:t.code,qty:t.qty,direction:"IQC → RMA",status:"Chờ RMA xác nhận",action});
   });
  }else{
   returning.forEach(t=>{
@@ -669,15 +662,6 @@ async function saveForm(e){
     const rearRow={...v,area:"REAR",movement:"Nhập",remark:"Nhận từ IQC",transfer_ref:transferRef,transfer_status:"pending"};
     const received=await db.from("stock_transactions").insert(rearRow);
     if(received.error){await db.from("stock_transactions").delete().eq("transfer_ref",transferRef);result={error:new Error("Không tạo được phiếu chờ nhận tại REAR; giao dịch xuất IQC đã được hoàn tác. "+received.error.message)};}
-   }
-  }else if(v.area==="IQC"&&v.movement==="Xuất"&&String(v.remark||"").trim()==="RMA"){
-   const transferRef=(crypto.randomUUID?crypto.randomUUID():("RMA-"+Date.now()+"-"+Math.random().toString(36).slice(2)));
-   const iqcRow={...v,transfer_ref:transferRef};
-   result=await db.from("stock_transactions").insert(iqcRow);
-   if(!result.error){
-    const rmaRow={...v,area:"RMA",movement:"Nhập",remark:"Nhận từ IQC",transfer_ref:transferRef,transfer_status:"pending"};
-    const received=await db.from("stock_transactions").insert(rmaRow);
-    if(received.error){await db.from("stock_transactions").delete().eq("transfer_ref",transferRef);result={error:new Error("Không tạo được phiếu chờ nhận tại RMA; giao dịch xuất IQC đã được hoàn tác. "+received.error.message)};}
    }
   }else{
    result=await db.from("stock_transactions").insert(v);
