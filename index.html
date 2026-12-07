@@ -292,7 +292,7 @@ document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.datas
  $("templateBtn").classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY");
  $("excelFile").disabled=tab==="STOCK"||tab==="HISTORY";
  $("actions").querySelector('label[for="excelFile"]').classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY");
- $("stats").classList.toggle("hidden",tab==="CODE"||tab==="KHOACH");
+ $("stats").classList.toggle("hidden",tab==="CODE"||tab==="KHOACH"||tab==="IQC");
  render();updatePermissionControls();
 }
 
@@ -382,9 +382,8 @@ function render(){
   data=transfers.filter(r=>r.transfer_status==="pending"&&(!q||r.code.toLowerCase().includes(q)));
   $("footHint").textContent="Chỉ hiển thị giao dịch đang chờ xác nhận. Khi khu vực nhận xác nhận, giao dịch sẽ tự rời khỏi danh sách này.";
  }else if(currentTab==="IQC"&&iqcSubTab==="TON"){
-  const cols=typeDisplayOptionsForArea("IQC");
-  headers=["MODEL","Code","Des",...cols,"Tổng"];
-  data=areaStockSummary("IQC").filter(r=>(!q||r.model.toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q))&&(!typ||cols.includes(typ)));
+  headers=["Model","Code","Des","Tồn"];
+  data=areaStockSummary("IQC").filter(r=>(!q||String(r.model||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)));
   $("footHint").textContent="Tồn thực tế IQC; chỉ tính giao dịch đã xác nhận và các giao dịch nhập/xuất đã hoàn tất.";
  }else if(currentTab==="IQC"&&iqcSubTab==="LICH_SU"){
   headers=["Ngày giờ","Hướng giao nhận","Code","Loại","Q'ty","Trạng thái","Ngày xác nhận"];
@@ -420,7 +419,7 @@ function render(){
    const direction=r.area==="IQC"&&r.movement==="Nhập"?"REAR → IQC":"IQC → REAR";
    return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td>${direction}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td><span class="badge ${r.transfer_status==="pending"?"out":"in"}">${r.transfer_status==="pending"?"Chờ xác nhận":"Đã xác nhận"}</span></td><td>${esc(r.confirmed_at?formatDateTime(r.confirmed_at):"")}</td></tr>`;
   }
-  if(currentTab==="IQC"&&iqcSubTab==="TON")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description||"")}</td>${typeDisplayOptionsForArea("IQC").map(t=>`<td class="num">${fmt(r.byType[t]||0)}</td>`).join("")}<td class="num"><b>${fmt(r.total)}</b></td></tr>`;
+  if(currentTab==="IQC"&&iqcSubTab==="TON")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description||"")}</td><td class="num"><b>${fmt(r.total)}</b></td></tr>`;
   if(currentTab==="PLAN")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(r.qty)}</b></td></tr>`;
   if(currentTab==="KHOACH")return `<tr><td>${esc(planDateOf(r))}</td><td>${esc(r.kit_code||"")}</td><td>${esc(r.po_number||"")}</td><td>${esc(r.po_type||"")}</td><td>${esc(r.model||"")}</td><td><b>${esc(r.model_code||"")}</b></td><td class="num">${fmt(r.plan_qty)}</td><td style="white-space:normal;min-width:220px">${esc(r.planner_note||"")}</td></tr>`;
   if(currentTab==="STOCK"){const selectedArea=$("areaFilter").value==="THÀNH PHẨM"?"TP":$("areaFilter").value;const vals=selectedArea?[{label:selectedArea,value:r[selectedArea==="TP"?"FG":selectedArea]}]:[{label:"REAR",value:r.REAR},{label:"TP",value:r.FG},{label:"WD",value:r.WD},{label:"RMA",value:r.RMA}];const total=selectedArea?vals[0].value:r.total;return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description)}</td>${vals.map(v=>`<td class="num">${fmt(v.value)}</td>`).join("")}<td class="num"><b>${fmt(total)}</b></td></tr>`;}
@@ -442,7 +441,7 @@ function renderHandoverPanel(){
  panel.classList.remove("hidden");
  const body=$("handoverBody");
  const outgoing=transactions.filter(t=>t.transfer_ref&&t.area==="REAR"&&t.movement==="Xuất"&&String(t.remark||"").trim().toLowerCase()==="cấp iqc");
- const returning=transactions.filter(t=>t.transfer_ref&&t.area==="IQC"&&t.movement==="Xuất"&&String(t.remark||"").trim()==="Xuất MM ILS");
+ const returning=transactions.filter(t=>t.transfer_ref&&t.area==="IQC"&&t.movement==="Xuất"&&String(t.remark||"").trim()==="Xuất MM IL");
  const rows=[];
  if(currentTab==="IQC"){
   outgoing.forEach(t=>{
@@ -562,13 +561,13 @@ function openTx(row=null,restoreDraft=true){
  editId=row?.id||null;const area=row?.area||tabInfo[currentTab].area;
  $("entryTitle").textContent=row?"Sửa giao dịch "+area:"Nhập giao dịch "+area;
  const showTotal=! ["REAR","IQC","WD","RMA"].includes(currentTab);
- $("inlineFields").innerHTML=field("Ngày","trans_date","date",row?.trans_date||today())+
+ $("inlineFields").innerHTML=field("Ngày","trans_date","date",row?.trans_date||(area==="IQC"?"":today()),area!=="IQC")+
  autocompleteField("Code","code",row?.code||"","code")+
  (showTotal?autocompleteField("Code tổng","code_total",row?.code_total||"","total"):"")+
- field("Q'ty","qty","number",row?.qty??1)+
- field("Loại","item_type","text",row?.item_type||typeOptionsForArea(area)[0],true,typeOptionsForArea(area))+
- field("Tình trạng","movement","text",row?.movement||(typeof can==="function"&&!can(currentTab,"in")&&can(currentTab,"out")?"Xuất":"Nhập"),true,(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
- (area==="RMA"?"":(area==="REAR"?`<div class="field"><label>Remark (bắt buộc)</label><input name="remark" list="rearRemarkOptions" value="${esc(row?.remark||"")}" required placeholder="Chọn trong danh sách hoặc nhập nội dung khác"><datalist id="rearRemarkOptions">${REAR_REMARK_OPTIONS.map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>`:area==="IQC"?field("Mục Đích","remark","select",row?.remark||"Nhận MM ILSUNG",true,["Nhận MM ILSUNG","Xuất MM ILS"]):field("Remark","remark","text",row?.remark||"",false)))+
+ field("Q'ty","qty","number",row?.qty??(area==="IQC"?"":1),area!=="IQC")+
+ field("Loại","item_type","text",row?.item_type||(area==="IQC"?"":typeOptionsForArea(area)[0]),area!=="IQC",area==="IQC"?["",...typeOptionsForArea(area)]:typeOptionsForArea(area))+
+ field("Tình trạng","movement","text",row?.movement||(area==="IQC"?"":(typeof can==="function"&&!can(currentTab,"in")&&can(currentTab,"out")?"Xuất":"Nhập")),area!=="IQC",area==="IQC"?["","Nhập","Xuất"]:(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
+ (area==="RMA"?"":(area==="REAR"?`<div class="field"><label>Remark (bắt buộc)</label><input name="remark" list="rearRemarkOptions" value="${esc(row?.remark||"")}" required placeholder="Chọn trong danh sách hoặc nhập nội dung khác"><datalist id="rearRemarkOptions">${REAR_REMARK_OPTIONS.map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>`:area==="IQC"?field("Mục Đích","remark","select",row?.remark||"",true,["","Nhận MM ILSUNG","Xuất MM IL","RMA"]):field("Remark","remark","text",row?.remark||"",false)))+
  (area==="RMA"?field("Vendor","vendor","text",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Mục Đích","remark","text",row?.remark||RMA_PURPOSE_OPTIONS[0],false,[...new Set([...RMA_PURPOSE_OPTIONS,...(row?.remark&&!RMA_PURPOSE_OPTIONS.includes(row.remark)?[row.remark]:[])])]):"")+
  (area==="WD"?field("Vendor","vendor","select",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Số Box","box_number","text",row?.box_number||"",false):"")+
  `<input type="hidden" name="area" value="${esc(area)}">`;
@@ -640,7 +639,7 @@ async function saveForm(e){
     const received=await db.from("stock_transactions").insert(iqcRow);
     if(received.error){await db.from("stock_transactions").delete().eq("transfer_ref",transferRef);result={error:new Error("Không tạo được giao dịch nhận IQC; giao dịch xuất REAR đã được hoàn tác. "+received.error.message)};}
    }
-  }else if(v.area==="IQC"&&v.movement==="Xuất"&&String(v.remark||"").trim()==="Xuất MM ILS"){
+  }else if(v.area==="IQC"&&v.movement==="Xuất"&&String(v.remark||"").trim()==="Xuất MM IL"){
    const transferRef=(crypto.randomUUID?crypto.randomUUID():("REAR-"+Date.now()+"-"+Math.random().toString(36).slice(2)));
    const iqcRow={...v,transfer_ref:transferRef};
    result=await db.from("stock_transactions").insert(iqcRow);
@@ -654,7 +653,7 @@ async function saveForm(e){
   }
  }
  if(result.error){notify(result.error.message,true);return}
- if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area;clearTxDraft(savedArea);editId=null;openTx(null,false)}notify("Đã lưu dữ liệu.");await loadAll();
+ if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area;clearTxDraft(savedArea);editId=null;openTx(null,false);if(savedArea==="IQC"){$("inlineForm").querySelectorAll("input,select,textarea").forEach(el=>{el.value="";});}}notify("Đã lưu dữ liệu.");await loadAll();
 };
 function templateRows(){
  if(currentTab==="KHOACH")return {name:"Mau_KE_HOACH",headers:["Plan Date","Mã Kit","Số PO","Loại PO","Model","Model Code","Plan Q'ty","Đã SX","Remain","Plan Start","Plan End","Master Line","Line ấn định","Plan Status","Ghi chú Planner"],rows:[["2026-12-04","KIT001","PO001","MP","S958","CT001",100,0,100,"08:00","20:00","LINE-A","LINE-A","PLAN","Ghi chú kế hoạch"]]};
@@ -687,6 +686,7 @@ function exportExcel(){
  if(!isAdmin&&!myPermissions?.[currentTab]?.excel){notify("Bạn không có quyền xuất Excel ở tab này.",true);return}
  let data=[];
  if(currentTab==="STOCK"){const choice=prompt("Chọn khu vực xuất Excel:\n1 = Tất cả khu vực\n2 = REAR\n3 = TP\n4 = WD\n5 = RMA","1");if(choice===null)return;const pick={"1":"","2":"REAR","3":"TP","4":"WD","5":"RMA"};if(!(choice in pick)){notify("Lựa chọn không hợp lệ.",true);return;}const selected=pick[choice];data=stockSummary().filter(r=>!selected||r[selected==="TP"?"FG":selected]!==0).map(r=>{const base={MODEL:r.model,Code:r.code,Des:r.description};if(!selected)return {...base,REAR:r.REAR,TP:r.FG,WD:r.WD,RMA:r.RMA,"Tổng tồn":r.total};const value=r[selected==="TP"?"FG":selected];return {...base,[selected]:value,"Tổng tồn":value};});}
+ else if(currentTab==="IQC"&&iqcSubTab==="TON")data=areaStockSummary("IQC").map(r=>({Model:r.model,Code:r.code,Des:r.description,Tồn:r.total}));
  else if(["REAR","FG","WD","RMA"].includes(currentTab))data=areaStockSummary(currentTab).map(r=>{const row={MODEL:r.model,Code:r.code,Des:r.description};typeDisplayOptionsForArea(tabInfo[currentTab].area).forEach(t=>row[t]=r.byType[t]||0);row["Tổng"]=r.total;return row;});
  else if(currentTab==="KHOACH")data=productionPlans.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim())).map(r=>({"Plan Date":planDateOf(r),"Mã Kit":r.kit_code||"","Số PO":r.po_number||"","Loại PO":r.po_type||"",Model:r.model||"","Model Code":r.model_code||"","Plan Q'ty":r.plan_qty,"Ghi chú Planner":r.planner_note||""}));
  else if(currentTab==="CODE")data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(code_total=>({"Code tổng":code_total,Code:r.code,Des:r.description,MODEL:r.model||""}))});
