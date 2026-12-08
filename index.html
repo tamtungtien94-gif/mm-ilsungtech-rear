@@ -1118,7 +1118,7 @@ $('accountModal').onclick=e=>{if(e.target===$('accountModal'))$('cancelAccountBt
 $('selectAllPermissions').onclick=()=>document.querySelectorAll('#permissionMatrix input[type=checkbox]:not(:disabled)').forEach(x=>x.checked=true);
 $('clearAllPermissions').onclick=()=>document.querySelectorAll('#permissionMatrix input[type=checkbox]').forEach(x=>x.checked=false);
 $("planDateFilter").onchange=()=>{selectedPlanDate=$("planDateFilter").value;currentPage=1;render()};
-document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+document.querySelectorAll(".tab[data-tab]").forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
 document.querySelectorAll("[data-area-subtab]").forEach(b=>b.onclick=()=>{
  const sub=b.dataset.areaSubtab;areaSubTab[currentTab]=sub;document.querySelectorAll("[data-area-subtab]").forEach(x=>x.classList.toggle("active",x===b));
  $("entryPanel").classList.toggle("hidden",sub!=="XUAT");$("handoverPanel").classList.toggle("hidden",sub!=="GIAO_DICH");$("search").value="";currentPage=1;render();updatePermissionControls();
