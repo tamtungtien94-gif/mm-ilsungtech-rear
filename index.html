@@ -224,6 +224,14 @@ async function reloadTransactions(){
  const fresh=await fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]);
  transactions=fresh;rebuildTransferIndex();render();
 }
+async function reloadTransferRef(ref){
+ const {data,error}=await db.from("stock_transactions").select("*").eq("transfer_ref",ref);
+ if(error)throw error;
+ const ids=new Set((data||[]).map(x=>String(x.id)));
+ transactions=transactions.filter(x=>String(x.transfer_ref)!==String(ref)&&!ids.has(String(x.id))).concat(data||[]);
+ transactions.sort((a,b)=>String(b.trans_date||b.created_at||"").localeCompare(String(a.trans_date||a.created_at||"")));
+ rebuildTransferIndex();render();
+}
 function notify(msg,error=false){const el=$("message");el.textContent=msg;el.className="notice "+(error?"error":"success");el.classList.remove("hidden");}
 function hideNotify(){$("message").classList.add("hidden")}
 function n(v){const x=Number(v||0);return Number.isFinite(x)?x:0}
@@ -668,7 +676,7 @@ async function deleteTx(id){
 $("dataForm").onsubmit=saveForm;
 $("inlineForm").onsubmit=saveForm;
 async function saveForm(e){
- e.preventDefault();if(e.target.dataset.kind==="code"){if(editId?!can("CODE","edit"):!can("CODE","add")){notify("Bạn không có quyền lưu Code.",true);return;}}else{const action=editId?"edit":(new FormData(e.target).get("movement")==="Nhập"?"in":"out");if(!can(currentTab,action)){notify("Bạn không có quyền thực hiện thao tác này.",true);return;}}const f=new FormData(e.target),v=Object.fromEntries(f.entries());let result;
+ e.preventDefault();let savedTransferRef=null;if(e.target.dataset.kind==="code"){if(editId?!can("CODE","edit"):!can("CODE","add")){notify("Bạn không có quyền lưu Code.",true);return;}}else{const action=editId?"edit":(new FormData(e.target).get("movement")==="Nhập"?"in":"out");if(!can(currentTab,action)){notify("Bạn không có quyền thực hiện thao tác này.",true);return;}}const f=new FormData(e.target),v=Object.fromEntries(f.entries());let result;
  if(e.target.dataset.kind==="code"){
   const code=v.code.trim().toUpperCase();
   const totals=[...new Set(String(v.code_totals||"").split(/[\n,;]+/).map(x=>x.trim().toUpperCase()).filter(Boolean))];
@@ -707,7 +715,7 @@ async function saveForm(e){
   if(editId){
    result=await db.from("stock_transactions").update(v).eq("id",editId);
   }else if(v.area==="REAR"&&v.movement==="Xuất"&&String(v.remark||"").trim().toLowerCase()==="cấp iqc"){
-   const transferRef=(crypto.randomUUID?crypto.randomUUID():("IQC-"+Date.now()+"-"+Math.random().toString(36).slice(2)));
+   const transferRef=(crypto.randomUUID?crypto.randomUUID():("IQC-"+Date.now()+"-"+Math.random().toString(36).slice(2)));savedTransferRef=transferRef;
    const rearRow={...v,created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
    result=await db.from("stock_transactions").insert(rearRow);
    if(!result.error){
@@ -716,7 +724,7 @@ async function saveForm(e){
     if(received.error){await db.from("stock_transactions").delete().eq("transfer_ref",transferRef);result={error:new Error("Không tạo được giao dịch nhận IQC; giao dịch xuất REAR đã được hoàn tác. "+received.error.message)};}
    }
   }else if(v.area==="IQC"&&v.movement==="Xuất"&&String(v.remark||"").trim()==="Xuất MM ILSUNG"){
-   const transferRef=(crypto.randomUUID?crypto.randomUUID():("REAR-"+Date.now()+"-"+Math.random().toString(36).slice(2)));
+   const transferRef=(crypto.randomUUID?crypto.randomUUID():("REAR-"+Date.now()+"-"+Math.random().toString(36).slice(2)));savedTransferRef=transferRef;
    const iqcRow={...v,created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
    result=await db.from("stock_transactions").insert(iqcRow);
    if(!result.error){
@@ -725,7 +733,7 @@ async function saveForm(e){
     if(received.error){await db.from("stock_transactions").delete().eq("transfer_ref",transferRef);result={error:new Error("Không tạo được phiếu chờ nhận tại REAR; giao dịch xuất IQC đã được hoàn tác. "+received.error.message)};}
    }
   }else if(v.area==="IQC"&&v.movement==="Xuất"&&String(v.remark||"").trim()==="RMA"){
-   const transferRef=(crypto.randomUUID?crypto.randomUUID():("RMA-"+Date.now()+"-"+Math.random().toString(36).slice(2)));
+   const transferRef=(crypto.randomUUID?crypto.randomUUID():("RMA-"+Date.now()+"-"+Math.random().toString(36).slice(2)));savedTransferRef=transferRef;
    const iqcRow={...v,created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
    result=await db.from("stock_transactions").insert(iqcRow);
    if(!result.error){
@@ -738,7 +746,7 @@ async function saveForm(e){
   }
  }
  if(result.error){notify(result.error.message,true);return}
- if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area;clearTxDraft(savedArea);editId=null;openTx(null,false);if(savedArea==="IQC"){$("inlineForm").querySelectorAll("input,select,textarea").forEach(el=>{el.value="";});}}notify("Đã lưu dữ liệu.");await reloadTransactions();
+ if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area;clearTxDraft(savedArea);editId=null;openTx(null,false);if(savedArea==="IQC"){$("inlineForm").querySelectorAll("input,select,textarea").forEach(el=>{el.value="";});}}notify("Đã lưu dữ liệu.");if(savedTransferRef){try{await reloadTransferRef(savedTransferRef);}catch(err){notify("Đã lưu giao dịch nhưng tải phiếu giao nhận chưa thành công: "+(err?.message||String(err)),true);}}else{await reloadTransactions();}
 };
 function templateRows(){
  if(currentTab==="KHOACH")return {name:"Mau_KE_HOACH",headers:["Plan Date","Mã Kit","Số PO","Loại PO","Model","Model Code","Plan Q'ty","Đã SX","Remain","Plan Start","Plan End","Master Line","Line ấn định","Plan Status","Ghi chú Planner"],rows:[["2026-12-04","KIT001","PO001","MP","S958","CT001",100,0,100,"08:00","20:00","LINE-A","LINE-A","PLAN","Ghi chú kế hoạch"]]};
