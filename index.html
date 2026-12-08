@@ -128,6 +128,10 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
         <span class="badge">Chờ IQC xác nhận</span>
       </div>
       <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Ngày</th><th>Mã giao dịch</th><th>Code</th><th>Q'ty</th><th>Hướng giao nhận</th><th>Trạng thái</th><th>Xác nhận</th></tr></thead><tbody id="handoverBody"></tbody></table></div>
+      <div id="confirmedHandoverWrap" style="margin-top:16px">
+        <h3 style="margin:0 0 8px">THÔNG TIN GIAO NHẬN ĐÃ XÁC NHẬN</h3>
+        <div class="tablewrap"><table><thead><tr><th>Ngày giờ</th><th>Mã giao dịch</th><th>Code</th><th>SL giao</th><th>Hướng giao nhận</th><th>SL nhận</th><th>Người xác nhận</th><th>Thời gian xác nhận</th></tr></thead><tbody id="confirmedHandoverBody"></tbody></table></div>
+      </div>
     </section>
     <div class="toolbar">
       <input id="search" type="search" placeholder="Tìm theo Code hoặc mô tả..."><select id="planDateFilter" class="hidden" title="Chọn ngày kế hoạch"></select>
@@ -485,11 +489,12 @@ function renderHandoverPanel(){
  const panel=$("handoverPanel");if(!panel)return;
  if(!["REAR","IQC","RMA"].includes(currentTab)||(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]!=="GIAO_DICH")||(currentTab==="IQC"&&iqcSubTab!=="GIAO_DICH")){panel.classList.add("hidden");return;}
  panel.classList.remove("hidden");
- const body=$("handoverBody");
+ const body=$("handoverBody"),confirmedBody=$("confirmedHandoverBody");
+ const confirmedWrap=$("confirmedHandoverWrap");
  const panelTitle=panel.querySelector("h3");const panelHint=panel.querySelector(".hint");const panelBadge=panel.querySelector(".badge");
  const area=tabInfo[currentTab]?.area||currentTab;
- panelTitle.textContent=currentTab==="RMA"?"GIAO NHẬN IQC → RMA":(currentTab==="IQC"?"GIAO NHẬN REAR ↔ IQC":"GIAO NHẬN REAR ↔ IQC");
- panelHint.textContent="Chỉ nhóm nhận hàng mới xác nhận. Nhóm giao chỉ theo dõi trạng thái; thông tin xác nhận hiển thị người nhận và thời gian.";
+ panelTitle.textContent=currentTab==="RMA"?"GIAO NHẬN IQC → RMA":(currentTab==="IQC"?"GIAO NHẬN REAR ↔ IQC":"GIAO NHẬN REAR VỚI CÁC NHÓM");
+ panelHint.textContent="Chỉ hiển thị giao dịch có liên quan đến khu vực này. Phiếu chờ xác nhận ở phía trên; phiếu đã CF chuyển xuống thông tin giao nhận.";
  const localRows=transactions.filter(t=>t.transfer_ref&&t.area===area&&(t.movement==="Nhập"||t.movement==="Xuất"));
  const rows=localRows.map(t=>{
   const peers=transferPeerByRef.get(t.transfer_ref)||[];
@@ -507,16 +512,22 @@ function renderHandoverPanel(){
    if(area==="REAR")action=`<button type="button" data-confirm-rear="${esc(t.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>CF nhận</button>`;
    else if(area==="RMA")action=`<button type="button" data-confirm-rma="${esc(t.id)}" ${can("RMA","edit")?"":"disabled title=\"Cần quyền RMA → Sửa\""}>CF nhận</button>`;
    else if(area==="IQC")action=`<button type="button" data-confirm-iqc="${esc(t.id)}" ${can("IQC","edit")?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`;
-  }else if(confirmedBy||confirmedAt){
-   action=`<span>${esc(confirmedBy||"Đã xác nhận")}</span><br><small>${esc(confirmedAt?formatDateTime(confirmedAt):"")}${confirmedQty!==null&&confirmedQty!==undefined?" · SL nhận: "+fmt(confirmedQty):""}</small>`;
   }
-  const status= pending?`Chờ ${receiverArea} xác nhận`:"Đã xác nhận";
-  return {date:t.created_at||t.trans_date,code:t.code,qty:t.qty,direction,status,action,receiver, pending};
- }).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
- if(currentTab==="IQC")panelBadge.textContent="Theo dõi giao và nhận";
- else panelBadge.textContent=rows.some(r=>r.receiver&&r.pending)?"Chờ xác nhận":"Theo dõi giao nhận";
- if(!rows.length){body.innerHTML=`<tr><td class="empty" colspan="7">Chưa có giao dịch giao nhận tại ${esc(area)}</td></tr>`;return;}
- body.innerHTML=rows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td><span class="badge ${r.pending?"out":"in"}">${esc(r.status)}</span></td><td>${r.action}</td></tr>`).join("");
+  return {id:t.id,date:t.created_at||t.trans_date,code:t.code,qty:t.qty,confirmedQty,direction,pending,receiver,action,confirmedBy,confirmedAt};
+ }).filter(r=>r.direction.includes(" → ")&&r.direction.split(" → ").every(Boolean))
+ .sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
+ const pendingRows=rows.filter(r=>r.pending);
+ const confirmedRows=rows.filter(r=>!r.pending);
+ panelBadge.textContent=pendingRows.length?`Chờ xác nhận: ${pendingRows.length}`:"Không có phiếu chờ";
+ if(!pendingRows.length)body.innerHTML=`<tr><td class="empty" colspan="7">Không có giao dịch đang chờ xác nhận tại ${esc(area)}</td></tr>`;
+ else body.innerHTML=pendingRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td><span class="badge out">Chờ ${esc(r.receiver?r.direction.split(" → ")[1]:r.direction.split(" → ")[1])} xác nhận</span></td><td>${r.action}</td></tr>`).join("");
+ if(confirmedWrap)confirmedWrap.classList.toggle("hidden",currentTab!=="REAR");
+ if(confirmedBody){
+  if(currentTab==="REAR"){
+   if(!confirmedRows.length)confirmedBody.innerHTML=`<tr><td class="empty" colspan="8">Chưa có giao dịch nào được xác nhận</td></tr>`;
+   else confirmedBody.innerHTML=confirmedRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td class="num">${r.confirmedQty!==null&&r.confirmedQty!==undefined?fmt(r.confirmedQty):"—"}</td><td>${esc(r.confirmedBy||"—")}</td><td>${esc(r.confirmedAt?formatDateTime(r.confirmedAt):"—")}</td></tr>`).join("");
+  }else confirmedBody.innerHTML="";
+ }
  body.querySelectorAll("[data-confirm-rear]").forEach(button=>button.onclick=()=>confirmRearReceipt(button.dataset.confirmRear));
  body.querySelectorAll("[data-confirm-rma]").forEach(button=>button.onclick=()=>confirmRmaReceipt(button.dataset.confirmRma));
  body.querySelectorAll("[data-confirm-iqc]").forEach(button=>button.onclick=()=>confirmIqcReceipt(button.dataset.confirmIqc));
