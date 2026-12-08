@@ -224,6 +224,20 @@ async function reloadTransactions(){
  const fresh=await fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]);
  transactions=fresh;rebuildTransferIndex();render();
 }
+function mergeTransactionRows(rows){
+ const incoming=Array.isArray(rows)?rows:[];
+ const ids=new Set(incoming.map(x=>String(x.id)));
+ const refs=new Set(incoming.map(x=>String(x.transfer_ref||"")).filter(Boolean));
+ transactions=transactions.filter(x=>!ids.has(String(x.id))&&!(x.transfer_ref&&refs.has(String(x.transfer_ref)))).concat(incoming);
+ transactions.sort((a,b)=>String(b.trans_date||b.created_at||"").localeCompare(String(a.trans_date||a.created_at||"")));
+ rebuildTransferIndex();render();
+}
+async function insertTransferPair(rows){
+ const {data,error}=await db.from("stock_transactions").insert(rows).select("*");
+ if(error)throw error;
+ mergeTransactionRows(data||rows);
+ return data||rows;
+}
 async function reloadTransferRef(ref){
  const {data,error}=await db.from("stock_transactions").select("*").eq("transfer_ref",ref);
  if(error)throw error;
@@ -546,9 +560,9 @@ async function confirmRearReceipt(id){
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại REAR (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận REAR nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng giao; tồn REAR cộng theo số lượng thực nhận."))return;
- const {error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("transfer_ref",row.transfer_ref).eq("transfer_status","pending");
+ const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("transfer_ref",row.transfer_ref).eq("transfer_status","pending").select("*");
  if(error){notify("Không xác nhận được giao nhận REAR: "+error.message,true);return;}
- notify("REAR đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");await reloadTransactions();
+ notify("REAR đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");mergeTransactionRows(data||[]);
 }
 async function confirmRmaReceipt(id){
  if(!can("RMA","edit")){notify("Bạn chưa được cấp quyền RMA → Sửa để xác nhận giao nhận.",true);return;}
@@ -556,9 +570,9 @@ async function confirmRmaReceipt(id){
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại RMA (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận RMA nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn IQC trừ theo số lượng giao; tồn RMA cộng theo số lượng thực nhận."))return;
- const {error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("transfer_ref",row.transfer_ref).eq("transfer_status","pending");
+ const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("transfer_ref",row.transfer_ref).eq("transfer_status","pending").select("*");
  if(error){notify("Không xác nhận được giao nhận RMA: "+error.message,true);return;}
- notify("RMA đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");await reloadTransactions();
+ notify("RMA đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");mergeTransactionRows(data||[]);
 }
 async function confirmIqcReceipt(id){
  if(!can("IQC","edit")){notify("Bạn chưa được cấp quyền IQC → Sửa để xác nhận giao nhận.",true);return;}
@@ -566,9 +580,9 @@ async function confirmIqcReceipt(id){
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại IQC (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận IQC nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng giao; tồn IQC cộng theo số lượng thực nhận."))return;
- const {error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("transfer_ref",row.transfer_ref).eq("transfer_status","pending");
+ const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("transfer_ref",row.transfer_ref).eq("transfer_status","pending").select("*");
  if(error){notify("Không xác nhận được giao nhận IQC: "+error.message,true);return;}
- notify("IQC đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");await reloadTransactions();
+ notify("IQC đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");mergeTransactionRows(data||[]);
 }
 function updateStats(){
  const s=stockSummary();
@@ -676,7 +690,7 @@ async function deleteTx(id){
 $("dataForm").onsubmit=saveForm;
 $("inlineForm").onsubmit=saveForm;
 async function saveForm(e){
- e.preventDefault();let savedTransferRef=null;if(e.target.dataset.kind==="code"){if(editId?!can("CODE","edit"):!can("CODE","add")){notify("Bạn không có quyền lưu Code.",true);return;}}else{const action=editId?"edit":(new FormData(e.target).get("movement")==="Nhập"?"in":"out");if(!can(currentTab,action)){notify("Bạn không có quyền thực hiện thao tác này.",true);return;}}const f=new FormData(e.target),v=Object.fromEntries(f.entries());let result;
+ e.preventDefault();let savedTransferRef=null,savedTransferRows=null;if(e.target.dataset.kind==="code"){if(editId?!can("CODE","edit"):!can("CODE","add")){notify("Bạn không có quyền lưu Code.",true);return;}}else{const action=editId?"edit":(new FormData(e.target).get("movement")==="Nhập"?"in":"out");if(!can(currentTab,action)){notify("Bạn không có quyền thực hiện thao tác này.",true);return;}}const f=new FormData(e.target),v=Object.fromEntries(f.entries());let result;
  if(e.target.dataset.kind==="code"){
   const code=v.code.trim().toUpperCase();
   const totals=[...new Set(String(v.code_totals||"").split(/[\n,;]+/).map(x=>x.trim().toUpperCase()).filter(Boolean))];
@@ -713,40 +727,28 @@ async function saveForm(e){
    if(v.qty>available){notify(`Không đủ tồn loại ${v.item_type}. Hiện còn ${fmt(available)}, bạn đang xuất ${fmt(v.qty)}.`,true);return}
   }
   if(editId){
-   result=await db.from("stock_transactions").update(v).eq("id",editId);
+   result=await db.from("stock_transactions").update(v).eq("id",editId).select("*");
   }else if(v.area==="REAR"&&v.movement==="Xuất"&&String(v.remark||"").trim().toLowerCase()==="cấp iqc"){
    const transferRef=(crypto.randomUUID?crypto.randomUUID():("IQC-"+Date.now()+"-"+Math.random().toString(36).slice(2)));savedTransferRef=transferRef;
    const rearRow={...v,created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
-   result=await db.from("stock_transactions").insert(rearRow);
-   if(!result.error){
-    const iqcRow={...v,area:"IQC",movement:"Nhập",remark:"Nhận MM ILSUNG",created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
-    const received=await db.from("stock_transactions").insert(iqcRow);
-    if(received.error){await db.from("stock_transactions").delete().eq("transfer_ref",transferRef);result={error:new Error("Không tạo được giao dịch nhận IQC; giao dịch xuất REAR đã được hoàn tác. "+received.error.message)};}
-   }
+   const iqcRow={...v,area:"IQC",movement:"Nhập",remark:"Nhận MM ILSUNG",created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
+   try{savedTransferRows=await insertTransferPair([rearRow,iqcRow]);result={error:null};}catch(err){result={error:err};}
   }else if(v.area==="IQC"&&v.movement==="Xuất"&&String(v.remark||"").trim()==="Xuất MM ILSUNG"){
    const transferRef=(crypto.randomUUID?crypto.randomUUID():("REAR-"+Date.now()+"-"+Math.random().toString(36).slice(2)));savedTransferRef=transferRef;
    const iqcRow={...v,created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
-   result=await db.from("stock_transactions").insert(iqcRow);
-   if(!result.error){
-    const rearRow={...v,area:"REAR",movement:"Nhập",remark:"Nhận từ IQC",created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
-    const received=await db.from("stock_transactions").insert(rearRow);
-    if(received.error){await db.from("stock_transactions").delete().eq("transfer_ref",transferRef);result={error:new Error("Không tạo được phiếu chờ nhận tại REAR; giao dịch xuất IQC đã được hoàn tác. "+received.error.message)};}
-   }
+   const rearRow={...v,area:"REAR",movement:"Nhập",remark:"Nhận từ IQC",created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
+   try{savedTransferRows=await insertTransferPair([iqcRow,rearRow]);result={error:null};}catch(err){result={error:err};}
   }else if(v.area==="IQC"&&v.movement==="Xuất"&&String(v.remark||"").trim()==="RMA"){
    const transferRef=(crypto.randomUUID?crypto.randomUUID():("RMA-"+Date.now()+"-"+Math.random().toString(36).slice(2)));savedTransferRef=transferRef;
    const iqcRow={...v,created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
-   result=await db.from("stock_transactions").insert(iqcRow);
-   if(!result.error){
-    const rmaRow={...v,area:"RMA",movement:"Nhập",remark:"Nhận từ IQC",created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
-    const received=await db.from("stock_transactions").insert(rmaRow);
-    if(received.error){await db.from("stock_transactions").delete().eq("transfer_ref",transferRef);result={error:new Error("Không tạo được phiếu chờ nhận tại RMA; giao dịch xuất IQC đã được hoàn tác. "+received.error.message)};}
-   }
+   const rmaRow={...v,area:"RMA",movement:"Nhập",remark:"Nhận từ IQC",created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
+   try{savedTransferRows=await insertTransferPair([iqcRow,rmaRow]);result={error:null};}catch(err){result={error:err};}
   }else{
-   v.created_by=session.user.id;v.created_by_name=actorDisplayName;result=await db.from("stock_transactions").insert(v);
+   v.created_by=session.user.id;v.created_by_name=actorDisplayName;result=await db.from("stock_transactions").insert(v).select("*");
   }
  }
  if(result.error){notify(result.error.message,true);return}
- if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area;clearTxDraft(savedArea);editId=null;openTx(null,false);if(savedArea==="IQC"){$("inlineForm").querySelectorAll("input,select,textarea").forEach(el=>{el.value="";});}}notify("Đã lưu dữ liệu.");if(savedTransferRef){try{await reloadTransferRef(savedTransferRef);}catch(err){notify("Đã lưu giao dịch nhưng tải phiếu giao nhận chưa thành công: "+(err?.message||String(err)),true);}}else{await reloadTransactions();}
+ if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area;clearTxDraft(savedArea);editId=null;openTx(null,false);if(savedArea==="IQC"){$("inlineForm").querySelectorAll("input,select,textarea").forEach(el=>{el.value="";});}}notify("Đã lưu dữ liệu.");if(savedTransferRef){if(!savedTransferRows?.length)await reloadTransferRef(savedTransferRef);}else if(result?.data?.length){mergeTransactionRows(result.data);}else{await reloadTransactions();}
 };
 function templateRows(){
  if(currentTab==="KHOACH")return {name:"Mau_KE_HOACH",headers:["Plan Date","Mã Kit","Số PO","Loại PO","Model","Model Code","Plan Q'ty","Đã SX","Remain","Plan Start","Plan End","Master Line","Line ấn định","Plan Status","Ghi chú Planner"],rows:[["2026-12-04","KIT001","PO001","MP","S958","CT001",100,0,100,"08:00","20:00","LINE-A","LINE-A","PLAN","Ghi chú kế hoạch"]]};
