@@ -514,40 +514,40 @@ function renderHandoverPanel(){
  const body=$("handoverBody"),confirmedBody=$("confirmedHandoverBody"),confirmedWrap=$("confirmedHandoverWrap");
  const panelTitle=panel.querySelector("h3"),panelHint=panel.querySelector(".hint"),panelBadge=panel.querySelector(".badge");
  const area=tabInfo[currentTab]?.area||currentTab;
- panelTitle.textContent=currentTab==="RMA"?"GIAO NHẬN IQC → RMA":(currentTab==="IQC"?"GIAO NHẬN REAR ↔ IQC":"GIAO NHẬN REAR ↔ IQC");
- panelHint.textContent="Phía trên chỉ hiển thị giao dịch đang chờ nhóm nhận CF. Khi xác nhận thành công, giao dịch tự chuyển xuống Thông tin giao nhận.";
  const normArea=v=>String(v||"").trim().toUpperCase();
  const normMovement=v=>String(v||"").trim().toLocaleLowerCase("vi");
- const localRows=transactions.filter(t=>t.transfer_ref&&normArea(t.area)===normArea(area));
- const seen=new Set();
- const rows=localRows.map(t=>{
-  const ref=String(t.transfer_ref);
-  if(seen.has(ref))return null;seen.add(ref);
-  const peers=transferPeerByRef.get(t.transfer_ref)||[];
-  const linked=[t,...peers.filter(x=>String(x.id)!==String(t.id))];
-  const sender=linked.find(x=>normMovement(x.movement)==="xuất");
-  const receiverRow=linked.find(x=>normMovement(x.movement)==="nhập");
-  const peer=linked.find(x=>String(x.id)!==String(t.id));
-  const senderArea=sender?.area||((normMovement(t.movement)==="xuất")?t.area:peer?.area)||"";
-  const receiverArea=receiverRow?.area||((normMovement(t.movement)==="nhập")?t.area:peer?.area)||"";
-  const direction=`${senderArea} → ${receiverArea}`;
-  // Determine the receiving group from the transfer direction as well as the row movement.
-  // This keeps REAR actionable even if legacy rows have inconsistent movement metadata.
-  const isIncomingByDirection=normArea(receiverArea)===normArea(area);
-  const isIncomingByMovement=normArea(t.area)===normArea(area)&&normMovement(t.movement)==="nhập";
-  const receiver=!!receiverArea&&(isIncomingByDirection||isIncomingByMovement);
-  // A transfer is considered complete only when both linked records are no longer pending.
-  const pending=linked.some(x=>String(x.transfer_status||"").trim().toLowerCase()==="pending");
-  const confirmedBy=t.confirmed_by_name||peer?.confirmed_by_name||"";
-  const confirmedAt=t.confirmed_at||peer?.confirmed_at||"";
-  const confirmedQty=(t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?t.confirmed_qty:peer?.confirmed_qty;
-  let action="—";
-  if(receiver&&pending&&(normArea(area)===normArea(receiverArea)||isIncomingByMovement)){
-   if(normArea(area)==="REAR")action=`<button type="button" data-confirm-rear="${esc(t.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>CF nhận</button>`;
-   else if(normArea(area)==="RMA")action=`<button type="button" data-confirm-rma="${esc(t.id)}" ${can("RMA","edit")?"":"disabled title=\"Cần quyền RMA → Sửa\""}>CF nhận</button>`;
-   else if(normArea(area)==="IQC")action=`<button type="button" data-confirm-iqc="${esc(t.id)}" ${can("IQC","edit")?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`;
+ panelTitle.textContent=currentTab==="RMA"?"GIAO NHẬN IQC → RMA":(currentTab==="IQC"?"GIAO NHẬN REAR ↔ IQC":"GIAO NHẬN REAR ↔ IQC");
+ panelHint.textContent="Chỉ nhóm nhận hàng mới có nút CF nhận. Nhóm xuất chỉ theo dõi trạng thái; giao dịch đã xác nhận chuyển xuống Thông tin giao nhận.";
+ const refs=[...new Set(transactions.filter(t=>t.transfer_ref&&transactions.some(x=>x.transfer_ref===t.transfer_ref&&normArea(x.area)===normArea(area))).map(t=>String(t.transfer_ref)))];
+ const rows=refs.map(ref=>{
+  const linked=transactions.filter(x=>String(x.transfer_ref)===ref);
+  if(!linked.length)return null;
+  // Identify the two sides from the linked rows. Use the receiver's row ID for the CF action.
+  const sender=linked.find(x=>normMovement(x.movement)==="xuất")||linked.find(x=>/xuất/i.test(String(x.remark||"")));
+  const receiverRow=linked.find(x=>normMovement(x.movement)==="nhập")||linked.find(x=>/^nhận/i.test(String(x.remark||"")));
+  const localRow=linked.find(x=>normArea(x.area)===normArea(area));
+  if(!localRow)return null;
+  let senderArea=sender?.area||"",receiverArea=receiverRow?.area||"";
+  // Legacy records sometimes have incomplete movement metadata; infer the opposite side from the pair.
+  if(!senderArea||!receiverArea){
+   const other=linked.find(x=>String(x.id)!==String(localRow.id));
+   if(!senderArea){senderArea=normMovement(localRow.movement)==="xuất"?localRow.area:(other?.area||"");}
+   if(!receiverArea){receiverArea=normMovement(localRow.movement)==="nhập"?localRow.area:(other?.area||"");}
   }
-  return {id:t.id,date:t.created_at||t.trans_date,confirmedAt,code:t.code,qty:t.qty,confirmedQty,direction,pending,receiver,action,confirmedBy};
+  const direction=`${senderArea} → ${receiverArea}`;
+  const receiver=normArea(receiverArea)===normArea(area);
+  const pending=linked.some(x=>String(x.transfer_status||"").trim().toLowerCase()==="pending");
+  const cfRow=receiverRow&&normArea(receiverRow.area)===normArea(area)?receiverRow:localRow;
+  const confirmedBy=linked.find(x=>x.confirmed_by_name)?.confirmed_by_name||linked.find(x=>x.confirmed_by)?.confirmed_by||"";
+  const confirmedAt=linked.find(x=>x.confirmed_at)?.confirmed_at||"";
+  const confirmedQty=receiverRow?.confirmed_qty??linked.find(x=>x.confirmed_qty!==null&&x.confirmed_qty!==undefined)?.confirmed_qty;
+  let action="—";
+  if(receiver&&pending){
+   if(normArea(area)==="REAR")action=`<button type="button" data-confirm-rear="${esc(cfRow.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>CF nhận</button>`;
+   else if(normArea(area)==="RMA")action=`<button type="button" data-confirm-rma="${esc(cfRow.id)}" ${can("RMA","edit")?"":"disabled title=\"Cần quyền RMA → Sửa\""}>CF nhận</button>`;
+   else if(normArea(area)==="IQC")action=`<button type="button" data-confirm-iqc="${esc(cfRow.id)}" ${can("IQC","edit")?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`;
+  }
+  return {id:cfRow.id,date:localRow.created_at||localRow.trans_date,confirmedAt,code:localRow.code,qty:sender?.qty??localRow.qty,confirmedQty,direction,pending,receiver,action,confirmedBy};
  }).filter(r=>r&&r.direction.includes(" → ")&&r.direction.split(" → ").every(Boolean));
  const pendingRows=rows.filter(r=>r.pending).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
  const confirmedRows=rows.filter(r=>!r.pending).sort((a,b)=>String(b.confirmedAt||b.date||"").localeCompare(String(a.confirmedAt||a.date||"")));
