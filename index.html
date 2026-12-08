@@ -489,21 +489,24 @@ function renderHandoverPanel(){
  const panel=$("handoverPanel");if(!panel)return;
  if(!["REAR","IQC","RMA"].includes(currentTab)||(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]!=="GIAO_DICH")||(currentTab==="IQC"&&iqcSubTab!=="GIAO_DICH")){panel.classList.add("hidden");return;}
  panel.classList.remove("hidden");
- const body=$("handoverBody"),confirmedBody=$("confirmedHandoverBody");
- const confirmedWrap=$("confirmedHandoverWrap");
- const panelTitle=panel.querySelector("h3");const panelHint=panel.querySelector(".hint");const panelBadge=panel.querySelector(".badge");
+ const body=$("handoverBody"),confirmedBody=$("confirmedHandoverBody"),confirmedWrap=$("confirmedHandoverWrap");
+ const panelTitle=panel.querySelector("h3"),panelHint=panel.querySelector(".hint"),panelBadge=panel.querySelector(".badge");
  const area=tabInfo[currentTab]?.area||currentTab;
- panelTitle.textContent=currentTab==="RMA"?"GIAO NHẬN IQC → RMA":(currentTab==="IQC"?"GIAO NHẬN REAR ↔ IQC":"GIAO NHẬN REAR VỚI CÁC NHÓM");
- panelHint.textContent="Chỉ hiển thị giao dịch có liên quan đến khu vực này. Phiếu chờ xác nhận ở phía trên; phiếu đã CF chuyển xuống thông tin giao nhận.";
+ panelTitle.textContent=currentTab==="RMA"?"GIAO NHẬN IQC → RMA":(currentTab==="IQC"?"GIAO NHẬN REAR ↔ IQC":"GIAO NHẬN REAR ↔ IQC");
+ panelHint.textContent="Phía trên chỉ hiển thị giao dịch đang chờ nhóm nhận CF. Khi xác nhận thành công, giao dịch tự chuyển xuống Thông tin giao nhận.";
  const localRows=transactions.filter(t=>t.transfer_ref&&t.area===area&&(t.movement==="Nhập"||t.movement==="Xuất"));
+ const seen=new Set();
  const rows=localRows.map(t=>{
+  const ref=String(t.transfer_ref);
+  if(seen.has(ref))return null;seen.add(ref);
   const peers=transferPeerByRef.get(t.transfer_ref)||[];
   const peer=peers.find(x=>String(x.id)!==String(t.id));
-  const receiver=t.movement==="Nhập";
+  const receiver=String(t.movement||"").toLowerCase()==="nhập";
   const senderArea=receiver?(peer?.area||""):(t.area||"");
   const receiverArea=receiver?(t.area||""):(peer?.area||"");
   const direction=`${senderArea} → ${receiverArea}`;
-  const pending=t.transfer_status==="pending";
+  // A transfer is considered complete only when both linked records are no longer pending.
+  const pending=t.transfer_status==="pending"||peer?.transfer_status==="pending";
   const confirmedBy=t.confirmed_by_name||peer?.confirmed_by_name||"";
   const confirmedAt=t.confirmed_at||peer?.confirmed_at||"";
   const confirmedQty=(t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?t.confirmed_qty:peer?.confirmed_qty;
@@ -513,20 +516,17 @@ function renderHandoverPanel(){
    else if(area==="RMA")action=`<button type="button" data-confirm-rma="${esc(t.id)}" ${can("RMA","edit")?"":"disabled title=\"Cần quyền RMA → Sửa\""}>CF nhận</button>`;
    else if(area==="IQC")action=`<button type="button" data-confirm-iqc="${esc(t.id)}" ${can("IQC","edit")?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`;
   }
-  return {id:t.id,date:t.created_at||t.trans_date,code:t.code,qty:t.qty,confirmedQty,direction,pending,receiver,action,confirmedBy,confirmedAt};
- }).filter(r=>r.direction.includes(" → ")&&r.direction.split(" → ").every(Boolean))
- .sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
- const pendingRows=rows.filter(r=>r.pending);
- const confirmedRows=rows.filter(r=>!r.pending);
+  return {id:t.id,date:t.created_at||t.trans_date,confirmedAt,code:t.code,qty:t.qty,confirmedQty,direction,pending,receiver,action,confirmedBy};
+ }).filter(r=>r&&r.direction.includes(" → ")&&r.direction.split(" → ").every(Boolean));
+ const pendingRows=rows.filter(r=>r.pending).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
+ const confirmedRows=rows.filter(r=>!r.pending).sort((a,b)=>String(b.confirmedAt||b.date||"").localeCompare(String(a.confirmedAt||a.date||"")));
  panelBadge.textContent=pendingRows.length?`Chờ xác nhận: ${pendingRows.length}`:"Không có phiếu chờ";
  if(!pendingRows.length)body.innerHTML=`<tr><td class="empty" colspan="7">Không có giao dịch đang chờ xác nhận tại ${esc(area)}</td></tr>`;
- else body.innerHTML=pendingRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td><span class="badge out">Chờ ${esc(r.receiver?r.direction.split(" → ")[1]:r.direction.split(" → ")[1])} xác nhận</span></td><td>${r.action}</td></tr>`).join("");
+ else body.innerHTML=pendingRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td><span class="badge out">Chờ ${esc(r.direction.split(" → ")[1])} xác nhận</span></td><td>${r.action}</td></tr>`).join("");
  if(confirmedWrap)confirmedWrap.classList.toggle("hidden",currentTab!=="REAR");
- if(confirmedBody){
-  if(currentTab==="REAR"){
-   if(!confirmedRows.length)confirmedBody.innerHTML=`<tr><td class="empty" colspan="8">Chưa có giao dịch nào được xác nhận</td></tr>`;
-   else confirmedBody.innerHTML=confirmedRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td class="num">${r.confirmedQty!==null&&r.confirmedQty!==undefined?fmt(r.confirmedQty):"—"}</td><td>${esc(r.confirmedBy||"—")}</td><td>${esc(r.confirmedAt?formatDateTime(r.confirmedAt):"—")}</td></tr>`).join("");
-  }else confirmedBody.innerHTML="";
+ if(confirmedBody&&currentTab==="REAR"){
+  if(!confirmedRows.length)confirmedBody.innerHTML=`<tr><td class="empty" colspan="8">Chưa có giao dịch nào được xác nhận</td></tr>`;
+  else confirmedBody.innerHTML=confirmedRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td class="num">${r.confirmedQty!==null&&r.confirmedQty!==undefined?fmt(r.confirmedQty):"—"}</td><td>${esc(r.confirmedBy||"—")}</td><td>${esc(r.confirmedAt?formatDateTime(r.confirmedAt):"—")}</td></tr>`).join("");
  }
  body.querySelectorAll("[data-confirm-rear]").forEach(button=>button.onclick=()=>confirmRearReceipt(button.dataset.confirmRear));
  body.querySelectorAll("[data-confirm-rma]").forEach(button=>button.onclick=()=>confirmRmaReceipt(button.dataset.confirmRma));
