@@ -450,10 +450,12 @@ function render(){
   if(currentTab==="IQC"&&iqcSubTab==="GIAO_DICH"){
    const incoming=t=>t.area==="IQC"?"REAR → IQC":(t.area==="RMA"?"IQC → RMA":"IQC → REAR");
    const target=r.area;const allowed=can("IQC","edit");
-   // IQC chỉ xác nhận các phiếu REAR giao vào IQC. Với phiếu IQC xuất sang REAR/RMA,
-   // IQC là bên giao nên chỉ theo dõi; nút CF chỉ xuất hiện ở khu vực nhận.
-   const action=target==="IQC"?`<button type="button" data-confirm-iqc="${esc(r.id)}" ${allowed?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`:"—";
-   return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td><b>${esc(transferDirectionCode(r))}</b></td><td>${incoming(r)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td><span class="badge out">Chờ ${target} xác nhận</span></td><td>${action}</td></tr>`;
+   // Chỉ bản ghi NHẬP tại IQC mới là phía nhận và được xác nhận.
+   // Bản ghi XUẤT tại IQC là phía giao: chỉ theo dõi, tuyệt đối không hiện nút CF.
+   const isReceiver=String(r.movement||"").toLowerCase()==="nhập" && r.transfer_status==="pending";
+   const action=isReceiver?`<button type="button" data-confirm-iqc="${esc(r.id)}" ${allowed?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`:"—";
+   const statusText=isReceiver?"Chờ IQC xác nhận":(r.transfer_status==="pending"?(String(r.remark||"").trim()==="RMA"?"Chờ RMA xác nhận":"Chờ REAR xác nhận"):"Đã xác nhận");
+   return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td><b>${esc(transferDirectionCode(r))}</b></td><td>${incoming(r)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td><span class="badge ${r.transfer_status==="pending"?"out":"in"}">${statusText}</span></td><td>${action}</td></tr>`;
   }
   if(currentTab==="IQC"&&iqcSubTab==="LICH_SU"){
    const direction=r.area==="RMA"?"IQC → RMA":(r.area==="IQC"&&r.movement==="Nhập"?"REAR → IQC":(r.area==="IQC"&&String(r.remark||"")==="RMA"?"IQC → RMA":"IQC → REAR"));
@@ -499,7 +501,7 @@ function renderHandoverPanel(){
   });
   returning.forEach(t=>{
    const rearReceipt=linked(t.transfer_ref,"REAR","Nhập");
-   if(!rearReceipt||rearReceipt.transfer_status==="pending")rows.push({date:t.trans_date,code:t.code,qty:t.qty,direction:"IQC → REAR",status:"Chờ REAR xác nhận",action:rearReceipt?`<button type="button" data-confirm-rear="${esc(rearReceipt.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>CF nhận</button>`:"Đang chờ phiếu nhận REAR"});
+   if(!rearReceipt||rearReceipt.transfer_status==="pending")rows.push({date:t.trans_date,code:t.code,qty:t.qty,direction:"IQC → REAR",status:"Chờ REAR xác nhận",action:"—"});
   });
  }else if(currentTab==="RMA"){
   rmaTransfers.forEach(t=>{
