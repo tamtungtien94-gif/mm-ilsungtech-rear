@@ -387,7 +387,7 @@ function render(){
   data=[];
   $("footHint").textContent="Nhập giao dịch IQC tại khung Xuất phía trên.";
  }else if(currentTab==="IQC"&&iqcSubTab==="GIAO_DICH"){
-  headers=["Ngày giờ","Hướng giao nhận","Code","Loại","Q'ty","Trạng thái"];
+  headers=["Ngày giờ","Hướng giao nhận","Code","Loại","Q'ty","Trạng thái","Xác nhận"];
   const transfers=transactions.filter(t=>t.transfer_ref&&((t.area==="IQC"&&t.movement==="Nhập")||(t.area==="REAR"&&t.movement==="Nhập")||(t.area==="RMA"&&t.movement==="Nhập")));
   data=transfers.filter(r=>r.transfer_status==="pending"&&(!q||r.code.toLowerCase().includes(q)));
   $("footHint").textContent="Chỉ hiển thị giao dịch đang chờ xác nhận. Khi khu vực nhận xác nhận, giao dịch sẽ tự rời khỏi danh sách này.";
@@ -431,7 +431,9 @@ function render(){
  $("tbody").innerHTML=visibleData.map(r=>{
   if(currentTab==="IQC"&&iqcSubTab==="GIAO_DICH"){
    const incoming=t=>t.area==="IQC"?"REAR → IQC":(t.area==="RMA"?"IQC → RMA":"IQC → REAR");
-   return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td>${incoming(r)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td><span class="badge out">Chờ ${r.area==="IQC"?"IQC":"REAR"} xác nhận</span></td></tr>`;
+   const target=r.area;const allowed=can(target,"edit");
+   const action=target==="IQC"?`<button type="button" data-confirm-iqc="${esc(r.id)}" ${allowed?"":"disabled title=\"Cần quyền IQC → Sửa\""}>IQC xác nhận</button>`:target==="REAR"?`<button type="button" data-confirm-rear="${esc(r.id)}" ${allowed?"":"disabled title=\"Cần quyền REAR → Sửa\""}>REAR xác nhận</button>`:target==="RMA"?`<button type="button" data-confirm-rma="${esc(r.id)}" ${allowed?"":"disabled title=\"Cần quyền RMA → Sửa\""}>RMA xác nhận</button>`:"—";
+   return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td>${incoming(r)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td><span class="badge out">Chờ ${target} xác nhận</span></td><td>${action}</td></tr>`;
   }
   if(currentTab==="IQC"&&iqcSubTab==="LICH_SU"){
    const direction=r.area==="RMA"?"IQC → RMA":(r.area==="IQC"&&r.movement==="Nhập"?"REAR → IQC":(r.area==="IQC"&&String(r.remark||"")==="RMA"?"IQC → RMA":"IQC → REAR"));
@@ -447,6 +449,9 @@ function render(){
   const noTotal=["REAR","IQC","WD","RMA"].includes(currentTab);
   return `<tr><td>${esc(currentTab==="HISTORY"?formatDateTime(r.created_at||r.trans_date):r.trans_date)}</td><td>${esc(r.area)}</td><td><b>${esc(r.code)}</b></td>${noTotal?"":`<td>${esc(r.code_total||"")}</td>`}<td>${esc(cm.get(r.code)||"")}</td><td class="num">${fmt(r.qty)}</td>${currentTab==="HISTORY"?`<td class="num">${r.confirmed_qty==null?"—":fmt(r.confirmed_qty)}</td>`:""}<td>${esc(r.item_type)}</td><td><span class="badge ${r.movement==="Nhập"?"in":"out"}">${esc(r.movement)}</span></td><td>${esc(r.remark)}</td>${currentTab==="HISTORY"?`<td>${esc(r.created_by_name||employeeNameMap.get(r.created_by)||"—")}</td><td>${esc(r.confirmed_by_name||employeeNameMap.get(r.confirmed_by)||"—")}</td><td>${esc(r.vendor||"")}</td><td>${esc(r.box_number||"")}</td>`:""}${currentTab==="HISTORY"?"":`<td>${can(currentTab,"edit")?`<button class="secondary" data-edit-tx="${r.id}">Sửa</button>`:""} ${can(currentTab,"delete")?`<button class="danger" data-del-tx="${r.id}">Xóa</button>`:""}</td>`}</tr>`;
  }).join("");
+ document.querySelectorAll("[data-confirm-rear]").forEach(b=>b.onclick=()=>confirmRearReceipt(b.dataset.confirmRear));
+ document.querySelectorAll("[data-confirm-rma]").forEach(b=>b.onclick=()=>confirmRmaReceipt(b.dataset.confirmRma));
+ document.querySelectorAll("[data-confirm-iqc]").forEach(b=>b.onclick=()=>confirmIqcReceipt(b.dataset.confirmIqc));
  document.querySelectorAll("[data-edit-code]").forEach(b=>b.onclick=()=>openCode(codes.find(x=>x.code===b.dataset.editCode)));
  document.querySelectorAll("[data-del-code]").forEach(b=>b.onclick=()=>deleteCode(b.dataset.delCode));
  document.querySelectorAll("[data-edit-tx]").forEach(b=>b.onclick=()=>{const row=transactions.find(x=>x.id===b.dataset.editTx);if(row?.transfer_ref){notify("Giao dịch đã liên kết giao nhận. Không sửa riêng một phía để tránh lệch số liệu.",true);return;}openTx(row)});
@@ -473,20 +478,20 @@ function renderHandoverPanel(){
   });
   returning.forEach(t=>{
    const rearReceipt=transactions.find(x=>x.transfer_ref===t.transfer_ref&&x.area==="REAR"&&x.movement==="Nhập");
-   if(!rearReceipt||rearReceipt.transfer_status==="pending")rows.push({date:t.trans_date,code:t.code,qty:t.qty,direction:"IQC → REAR",status:"Chờ REAR xác nhận",action:""});
+   if(!rearReceipt||rearReceipt.transfer_status==="pending")rows.push({date:t.trans_date,code:t.code,qty:t.qty,direction:"IQC → REAR",status:"Chờ REAR xác nhận",action:rearReceipt?`<button type="button" data-confirm-rear="${esc(rearReceipt.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>REAR xác nhận</button>`:"Đang chờ phiếu nhận REAR"});
   });
  }else if(currentTab==="RMA"){
   rmaTransfers.forEach(t=>{
    const receipt=transactions.find(x=>x.transfer_ref===t.transfer_ref&&x.area==="RMA"&&x.movement==="Nhập");
    const confirmed=receipt&&receipt.transfer_status!=="pending";
-   const action=receipt&&!confirmed&&can("RMA","edit")?`<button type="button" data-confirm-rma="${esc(receipt.id)}">RMA xác nhận</button>`:"";
+   const action=receipt&&!confirmed?`<button type="button" data-confirm-rma="${esc(receipt.id)}" ${can("RMA","edit")?"":"disabled title=\"Cần quyền RMA → Sửa\""}>RMA xác nhận</button>`:"";
    rows.push({date:t.trans_date,code:t.code,qty:t.qty,direction:"IQC → RMA",status:confirmed?"Đã xác nhận":"Chờ RMA xác nhận",action});
   });
  }else{
   returning.forEach(t=>{
    const rearReceipt=transactions.find(x=>x.transfer_ref===t.transfer_ref&&x.area==="REAR"&&x.movement==="Nhập");
    const confirmed=rearReceipt&&rearReceipt.transfer_status!=="pending";
-   const action=rearReceipt&&!confirmed&&can("REAR","edit")?`<button type="button" data-confirm-rear="${esc(rearReceipt.id)}">REAR xác nhận</button>`:"";
+   const action=rearReceipt&&!confirmed?`<button type="button" data-confirm-rear="${esc(rearReceipt.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>REAR xác nhận</button>`:"";
    rows.push({date:t.trans_date,code:t.code,qty:t.qty,direction:"IQC → REAR",status:confirmed?"Đã xác nhận":"Chờ REAR xác nhận",action});
   });
   outgoing.forEach(t=>{
