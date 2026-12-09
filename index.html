@@ -440,9 +440,22 @@ function render(){
   data=areaStockSummary("IQC").filter(r=>(!q||String(r.model||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)));
   $("footHint").textContent="Tồn thực tế IQC; chỉ tính giao dịch đã xác nhận và các giao dịch nhập/xuất đã hoàn tất.";
  }else if(currentTab==="IQC"&&iqcSubTab==="LICH_SU"){
-  headers=["Ngày giờ","Mã giao dịch","Hướng giao nhận","Code","Loại","Q'ty","Trạng thái","Ngày xác nhận"];
-  data=transactions.filter(r=>r.transfer_ref&&((r.area==="IQC"&&r.movement==="Nhập")||(r.area==="IQC"&&r.movement==="Xuất")||(r.area==="REAR"&&r.transfer_ref))&&(!q||r.code.toLowerCase().includes(q))).sort((a,b)=>String(b.trans_date||"").localeCompare(String(a.trans_date||"")));
-  $("footHint").textContent="Lưu lịch sử giao nhận hai chiều giữa REAR và IQC, bao gồm giao dịch đã xác nhận và đang chờ.";
+  headers=["Ngày giờ","Mã giao dịch","Hướng giao nhận","Code","Loại","SL giao","SL nhận","Người xác nhận","Thời gian xác nhận"];
+  const transferGroups=new Map();
+  transactions.filter(r=>r.transfer_ref).forEach(r=>{
+   const key=String(r.transfer_ref);
+   if(!transferGroups.has(key))transferGroups.set(key,[]);
+   transferGroups.get(key).push(r);
+  });
+  data=[...transferGroups.values()].filter(group=>{
+   const related=group.some(r=>["IQC","REAR","RMA"].includes(String(r.area||"").toUpperCase()));
+   const completed=group.length>=2&&group.every(r=>String(r.transfer_status||"").toLowerCase()==="confirmed")&&group.some(r=>r.confirmed_at);
+   const row=group.find(r=>String(r.area||"").toUpperCase()==="IQC")||group.find(r=>String(r.area||"").toUpperCase()==="REAR")||group[0];
+   return related&&completed&&(!q||String(row.code||"").toLowerCase().includes(q));
+  }).map(group=>{
+   return group.find(r=>String(r.area||"").toUpperCase()==="IQC")||group.find(r=>String(r.area||"").toUpperCase()==="REAR")||group[0];
+  }).sort((a,b)=>String(b.confirmed_at||b.trans_date||"").localeCompare(String(a.confirmed_at||a.trans_date||"")));
+  $("footHint").textContent="Chỉ hiển thị giao dịch đã hoàn tất xác nhận. Lịch sử gồm số lượng giao, số lượng nhận, người xác nhận và thời gian xác nhận.";
  }else if(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="XUAT"){
   headers=["Thông tin"];data=[];$ ("footHint").textContent="Tạo giao dịch nhập/xuất tại biểu mẫu phía trên.";
  }else if(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="GIAO_DICH"){
@@ -484,8 +497,10 @@ function render(){
    return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td><b>${esc(transferDirectionCode(r))}</b></td><td>${incoming(r)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td><span class="badge ${r.transfer_status==="pending"?"out":"in"}">${statusText}</span></td><td>${action}</td></tr>`;
   }
   if(currentTab==="IQC"&&iqcSubTab==="LICH_SU"){
-   const direction=r.area==="RMA"?"IQC → RMA":(r.area==="IQC"&&r.movement==="Nhập"?"REAR → IQC":(r.area==="IQC"&&String(r.remark||"")==="RMA"?"IQC → RMA":"IQC → REAR"));
-   return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td><b>${esc(transferDirectionCode(r))}</b></td><td>${direction}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td><span class="badge ${r.transfer_status==="pending"?"out":"in"}">${r.transfer_status==="pending"?"Chờ xác nhận":"Đã xác nhận"}</span></td><td>${esc(r.confirmed_at?formatDateTime(r.confirmed_at):"")}</td></tr>`;
+   const direction=r.area==="RMA"?"IQC → RMA":(r.area==="IQC"&&String(r.movement||"").toLowerCase()==="nhập"?"REAR → IQC":(r.area==="IQC"&&String(r.remark||"")==="RMA"?"IQC → RMA":"IQC → REAR"));
+   const confirmer=r.confirmed_by_name||employeeNameMap.get(r.confirmed_by)||"—";
+   const receivedQty=(r.confirmed_qty!==null&&r.confirmed_qty!==undefined)?r.confirmed_qty:r.qty;
+   return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td><b>${esc(transferDirectionCode(r))}</b></td><td>${direction}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td class="num">${fmt(receivedQty)}</td><td>${esc(confirmer)}</td><td>${esc(r.confirmed_at?formatDateTime(r.confirmed_at):"")}</td></tr>`;
   }
   if(currentTab==="IQC"&&iqcSubTab==="TON")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description||"")}</td><td class="num"><b>${fmt(r.total)}</b></td></tr>`;
   if(currentTab==="PLAN")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(r.qty)}</b></td></tr>`;
