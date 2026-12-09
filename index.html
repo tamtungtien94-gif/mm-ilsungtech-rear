@@ -41,7 +41,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 .inline-grid .field{display:flex;flex-direction:column;gap:6px}.inline-grid .field label{font-size:12px;color:#475467;font-weight:700}
 .autocomplete{position:relative}.suggestions{position:absolute;z-index:20;left:0;right:0;top:100%;max-height:220px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 20px #10182820;display:none}.suggestions.show{display:block}.suggestion{padding:9px 11px;cursor:pointer;border-bottom:1px solid #eef2f6;font-size:13px}.suggestion:last-child{border-bottom:0}.suggestion:hover{background:#eff6ff}.suggestion small{color:#667085;margin-left:8px}
 .inline-grid input,.inline-grid select{width:100%;height:40px;background:#fff}.entry-actions{display:flex;justify-content:flex-end;margin-top:13px}
-.hidden{display:none!important}#paginationBar button{padding:8px 11px}#paginationBar .hint{font-size:12px}.notice{padding:11px 13px;border-radius:9px;margin:0 0 14px;background:#eff6ff;color:#1d4ed8}
+.plan-debt-negative{color:#b42318!important;font-weight:800!important}.hidden{display:none!important}#paginationBar button{padding:8px 11px}#paginationBar .hint{font-size:12px}.notice{padding:11px 13px;border-radius:9px;margin:0 0 14px;background:#eff6ff;color:#1d4ed8}
 .error{background:#fef3f2;color:#b42318}.success{background:#ecfdf3;color:#027a48}
 .modal{position:fixed;inset:0;background:#10182888;display:none;align-items:center;justify-content:center;padding:18px;z-index:10}
 .modal.open{display:flex}.dialog{background:#fff;border-radius:14px;padding:20px;width:min(560px,100%);max-height:90vh;overflow:auto}
@@ -213,7 +213,7 @@ const tabInfo={
  CODE:{title:"DANH MỤC BOM",desc:"Quản lý danh mục BOM, Code và mô tả."},
  KHOACH:{title:"KẾ HOẠCH SẢN XUẤT",desc:"Import kế hoạch sản xuất bằng Excel; màn hình hiển thị các trường chính và ghi chú Planner."}
 };
-let db=null,session=null,currentTab="STOCK",codes=[],codeLinks=[],transactions=[],productionPlans=[],editId=null,selectedPlanDate="";
+let db=null,session=null,currentTab="STOCK",codes=[],codeLinks=[],transactions=[],productionPlans=[],planAllocations=[],editId=null,selectedPlanDate="";
 let currentPage=1,pageSize=50,iqcSubTab="XUAT",areaSubTab={REAR:"XUAT",RMA:"XUAT"};
 let transferPeerByRef=new Map();
 function rebuildTransferIndex(){
@@ -308,7 +308,9 @@ async function loadAll(){
    fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]),
    fetchAllRows("material_production_plans","*",[{column:"created_at",ascending:false}])
   ]);
-  codes=c;codeLinks=l;transactions=t;productionPlans=k;rebuildTransferIndex();
+  codes=c;codeLinks=l;transactions=t;productionPlans=k;
+  try{planAllocations=await fetchAllRows("material_plan_rear_allocations","*",[{column:"updated_at",ascending:false}]);}catch(_){planAllocations=[];}
+  rebuildTransferIndex();
   try{const employees=await fetchAllRows("employee_accounts","user_id,full_name,email",[{column:"full_name"}]);employeeNameMap=new Map((employees||[]).map(x=>[x.user_id,x.full_name||x.email||x.user_id]));}catch(_){employeeNameMap=new Map();}
   refreshPlanDateFilter();render();
  }catch(error){notify("Lỗi tải dữ liệu: "+(error?.message||String(error)),true);}
@@ -384,6 +386,19 @@ function refreshPlanDateFilter(){
  el.innerHTML='<option value="__ALL__">Tất cả ngày kế hoạch</option>'+dates.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join("");
  el.value=selectedPlanDate;
 }
+function planAllocationKey(plan,rear){return [planDateOf(plan),String(plan.master||plan.master_date||""),String(plan.po_number||""),String(plan.kit_code||""),String(plan.model_code||"").toUpperCase(),String(rear||"").toUpperCase()].join("\u001f");}
+function buildPlanDisplayRows(){const rearModelMap=modelMap(),rows=[];plansForSelectedDate().forEach(plan=>{const mc=String(plan.model_code||"").trim().toUpperCase();if(!mc)return;const rearCodes=[...new Set(codeLinks.filter(x=>String(x.code_total||"").trim().toUpperCase()===mc).map(x=>String(x.code||"").trim()).filter(Boolean))];rearCodes.forEach(rear=>{const key=planAllocationKey(plan,rear),a=planAllocations.find(x=>planAllocationKey(x,x.rear_code)===key)||{};rows.push({plan,rear,rearModel:rearModelMap.get(rear)||plan.model||"",qty:n(plan.plan_qty),l1:n(a.l1),l2:n(a.l2),l3:n(a.l3)});});});return rows;}
+async function savePlanAllocation(index,visibleRows){
+ const row=visibleRows[index];if(!row)return;
+ const read=(selector)=>{const el=document.querySelector(`[${selector}="${index}"]`),v=Number(el?.value??0);return Number.isFinite(v)&&v>=0?v:NaN;};
+ const l1=read("data-plan-l1"),l2=read("data-plan-l2"),l3=read("data-plan-l3");
+ if([l1,l2,l3].some(v=>!Number.isFinite(v))){notify("L1, L2, L3 phải là số không âm.",true);return;}
+ const p=row.plan,payload={plan_date:planDateOf(p),master_date:String(p.master||""),po_number:String(p.po_number||""),kit_code:String(p.kit_code||""),model_code:String(p.model_code||"").toUpperCase(),rear_code:row.rear,qty:row.qty,l1,l2,l3,market:String(p.market||""),po_type:String(p.po_type||""),planner_note:String(p.planner_note||""),updated_at:new Date().toISOString()};
+ const {data,error}=await db.from("material_plan_rear_allocations").upsert(payload,{onConflict:"plan_date,master_date,po_number,kit_code,model_code,rear_code"}).select("*").single();
+ if(error){notify("Chưa lưu được L1/L2/L3. Hãy chạy SQL tạo bảng bổ sung trong file ZIP rồi thử lại. Chi tiết: "+error.message,true);return;}
+ const old=planAllocations.findIndex(a=>planAllocationKey(a,a.rear_code)===row.key);if(old>=0)planAllocations[old]=data;else planAllocations.push(data);
+ notify("Đã xác nhận L1/L2/L3. Nợ đã cập nhật.");render();
+}
 function plansForSelectedDate(){const rows=productionPlans.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim()));return selectedPlanDate==="__ALL__"?rows:rows.filter(r=>planDateOf(r)===selectedPlanDate);}
 function transferDirectionCode(t){
  const peers=transferPeerByRef.get(t.transfer_ref)||[];
@@ -405,20 +420,18 @@ function render(){
   data=stockSummary().filter(r=>(!selectedArea||r[areaKey[selectedArea]]!==0)&&(!q||String(r.model||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)));
   $("footHint").textContent=selectedArea?`Đang hiển thị tồn riêng khu vực ${selectedArea}. Chọn “Tất cả khu vực” để xem tồn tổng hợp.`:"Đang hiển thị tồn của tất cả khu vực.";
  }else if(currentTab==="PLAN"){
-  headers=["Model","Code Rear","Q'ty"];
-  const rearTotals=new Map(),rearModelMap=modelMap();
+  headers=["Plan date","Master date","Số PO","Mã Kit","Model Code","Rear","Q'ty","L1","L2","L3","Nợ","Thị trường","Loại PO","Ghi chú Planner","Xác nhận"];
+  const rearModelMap=modelMap(),planRows=[];
   plansForSelectedDate().forEach(plan=>{
-   const modelCode=String(plan.model_code||"").trim().toUpperCase();
-   if(!modelCode)return;
+   const modelCode=String(plan.model_code||"").trim().toUpperCase();if(!modelCode)return;
    const rearCodes=[...new Set(codeLinks.filter(link=>String(link.code_total||"").trim().toUpperCase()===modelCode).map(link=>String(link.code||"").trim()).filter(Boolean))];
    rearCodes.forEach(rearCode=>{
-    const key=rearCode.toUpperCase(),rearModel=String(rearModelMap.get(rearCode)||plan.model||"").trim();
-    const current=rearTotals.get(key);
-    if(current)current.qty+=n(plan.plan_qty);else rearTotals.set(key,{model:rearModel,code:rearCode,qty:n(plan.plan_qty)});
+    const key=planAllocationKey(plan,rearCode),saved=planAllocations.find(a=>planAllocationKey(a,a.rear_code)===key)||{};
+    planRows.push({plan,rear:rearCode,rearModel:String(rearModelMap.get(rearCode)||plan.model||"").trim(),qty:n(plan.plan_qty),l1:n(saved.l1),l2:n(saved.l2),l3:n(saved.l3),key});
    });
   });
-  data=sortByModelAZ([...rearTotals.values()]).filter(r=>!q||r.model.toLowerCase().includes(q)||r.code.toLowerCase().includes(q));
-  $("footHint").textContent="Model lấy từ cột MODEL trong BOM theo Code Rear; nếu BOM chưa có Model thì dùng Model từ KẾ HOẠCH. Code Rear trùng (không phân biệt chữ hoa/thường) được gộp; Q'ty là tổng Plan Q'ty. Sắp xếp Model A-Z. Các dòng có Số PO bắt đầu bằng UPL được loại khỏi tổng hợp.";
+  data=planRows.filter(r=>!q||[planDateOf(r.plan),r.plan.master,r.plan.po_number,r.plan.kit_code,r.plan.model_code,r.rear,r.plan.market,r.plan.po_type,r.plan.planner_note].some(v=>String(v??"").toLowerCase().includes(q)));
+  $("footHint").textContent="Rear tự liên kết theo Model Code trong BOM. Nhập L1/L2/L3 trực tiếp rồi bấm Xác nhận để lưu; Nợ = L1 + L2 + L3 − Q'ty và tự cập nhật. Nợ âm hiển thị màu đỏ.";
  }else if(currentTab==="KHOACH"){
   headers=["Plan Date","Mã Kit","Số PO","Loại PO","Model","Model Code","Plan Q'ty","Ghi chú Planner"];
   data=plansForSelectedDate().filter(r=>!q||[planDateOf(r),r.kit_code,r.po_number,r.po_type,r.model,r.model_code,r.planner_note].some(v=>String(v??"").toLowerCase().includes(q)));
@@ -503,7 +516,10 @@ function render(){
    return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td><b>${esc(transferDirectionCode(r))}</b></td><td>${direction}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td class="num">${fmt(receivedQty)}</td><td>${esc(confirmer)}</td><td>${esc(r.confirmed_at?formatDateTime(r.confirmed_at):"")}</td></tr>`;
   }
   if(currentTab==="IQC"&&iqcSubTab==="TON")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description||"")}</td><td class="num"><b>${fmt(r.total)}</b></td></tr>`;
-  if(currentTab==="PLAN")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(r.qty)}</b></td></tr>`;
+  if(currentTab==="PLAN"){
+   const p=r.plan,debt=r.l1+r.l2+r.l3-r.qty,idx=visibleData.indexOf(r);
+   return `<tr><td>${esc(planDateOf(p))}</td><td>${esc(p.master||"")}</td><td>${esc(p.po_number||"")}</td><td>${esc(p.kit_code||"")}</td><td><b>${esc(p.model_code||"")}</b></td><td><b>${esc(r.rear)}</b></td><td class="num">${fmt(r.qty)}</td><td><input type="number" min="0" step="any" value="${r.l1}" data-plan-l1="${idx}" style="width:82px"></td><td><input type="number" min="0" step="any" value="${r.l2}" data-plan-l2="${idx}" style="width:82px"></td><td><input type="number" min="0" step="any" value="${r.l3}" data-plan-l3="${idx}" style="width:82px"></td><td class="num ${debt<0?'plan-debt-negative':''}"><b>${fmt(debt)}</b></td><td>${esc(p.market||p.market_name||"")}</td><td>${esc(p.po_type||"")}</td><td style="white-space:normal;min-width:180px">${esc(p.planner_note||"")}</td><td><button type="button" data-plan-save="${idx}">Xác nhận</button></td></tr>`;
+  }
   if(currentTab==="KHOACH")return `<tr><td>${esc(planDateOf(r))}</td><td>${esc(r.kit_code||"")}</td><td>${esc(r.po_number||"")}</td><td>${esc(r.po_type||"")}</td><td>${esc(r.model||"")}</td><td><b>${esc(r.model_code||"")}</b></td><td class="num">${fmt(r.plan_qty)}</td><td style="white-space:normal;min-width:220px">${esc(r.planner_note||"")}</td></tr>`;
   if(currentTab==="STOCK"){const selectedArea=$("areaFilter").value==="THÀNH PHẨM"?"TP":$("areaFilter").value;const vals=selectedArea?[{label:selectedArea,value:r[selectedArea==="TP"?"FG":selectedArea]}]:[{label:"REAR",value:r.REAR},{label:"TP",value:r.FG},{label:"WD",value:r.WD},{label:"RMA",value:r.RMA}];const total=selectedArea?vals[0].value:r.total;return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description)}</td>${vals.map(v=>`<td class="num">${fmt(v.value)}</td>`).join("")}<td class="num"><b>${fmt(total)}</b></td></tr>`;}
   if(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="LICH_SU")return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td>${esc(r.area)}</td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td class="num">${r.confirmed_qty==null?"—":fmt(r.confirmed_qty)}</td><td>${esc(r.item_type||"")}</td><td>${esc(r.movement||"")}</td><td>${esc(r.remark||"")}</td><td>${esc(r.created_by_name||employeeNameMap.get(r.created_by)||"—")}</td><td>${esc(r.confirmed_by_name||employeeNameMap.get(r.confirmed_by)||"—")}</td></tr>`;
@@ -512,6 +528,7 @@ function render(){
   const noTotal=["REAR","IQC","WD","RMA"].includes(currentTab);
   return `<tr><td>${esc(currentTab==="HISTORY"?formatDateTime(r.created_at||r.trans_date):r.trans_date)}</td><td>${esc(r.area)}</td><td><b>${esc(r.code)}</b></td>${noTotal?"":`<td>${esc(r.code_total||"")}</td>`}<td>${esc(cm.get(r.code)||"")}</td><td class="num">${fmt(r.qty)}</td>${currentTab==="HISTORY"?`<td class="num">${r.confirmed_qty==null?"—":fmt(r.confirmed_qty)}</td>`:""}<td>${esc(r.item_type)}</td><td><span class="badge ${r.movement==="Nhập"?"in":"out"}">${esc(r.movement)}</span></td><td>${esc(r.remark)}</td>${currentTab==="HISTORY"?`<td>${esc(r.created_by_name||employeeNameMap.get(r.created_by)||"—")}</td><td>${esc(r.confirmed_by_name||employeeNameMap.get(r.confirmed_by)||"—")}</td><td>${esc(r.vendor||"")}</td><td>${esc(r.box_number||"")}</td>`:""}${currentTab==="HISTORY"?"":`<td>${can(currentTab,"edit")?`<button class="secondary" data-edit-tx="${r.id}">Sửa</button>`:""} ${can(currentTab,"delete")?`<button class="danger" data-del-tx="${r.id}">Xóa</button>`:""}</td>`}</tr>`;
  }).join("");
+ document.querySelectorAll("[data-plan-save]").forEach(b=>b.onclick=()=>savePlanAllocation(Number(b.dataset.planSave),visibleData));
  document.querySelectorAll("[data-confirm-rear]").forEach(b=>b.onclick=()=>confirmRearReceipt(b.dataset.confirmRear));
  document.querySelectorAll("[data-confirm-rma]").forEach(b=>b.onclick=()=>confirmRmaReceipt(b.dataset.confirmRma));
  document.querySelectorAll("[data-confirm-iqc]").forEach(b=>b.onclick=()=>confirmIqcReceipt(b.dataset.confirmIqc));
@@ -807,6 +824,7 @@ function exportExcel(){
  if(currentTab==="STOCK"){const choice=prompt("Chọn khu vực xuất Excel:\n1 = Tất cả khu vực\n2 = REAR\n3 = TP\n4 = WD\n5 = RMA","1");if(choice===null)return;const pick={"1":"","2":"REAR","3":"TP","4":"WD","5":"RMA"};if(!(choice in pick)){notify("Lựa chọn không hợp lệ.",true);return;}const selected=pick[choice];data=stockSummary().filter(r=>!selected||r[selected==="TP"?"FG":selected]!==0).map(r=>{const base={MODEL:r.model,Code:r.code,Des:r.description};if(!selected)return {...base,REAR:r.REAR,TP:r.FG,WD:r.WD,RMA:r.RMA,"Tổng tồn":r.total};const value=r[selected==="TP"?"FG":selected];return {...base,[selected]:value,"Tổng tồn":value};});}
  else if(currentTab==="IQC"&&iqcSubTab==="TON")data=areaStockSummary("IQC").map(r=>({Model:r.model,Code:r.code,Des:r.description,Tồn:r.total}));
  else if(["REAR","FG","WD","RMA"].includes(currentTab))data=areaStockSummary(currentTab).map(r=>{const row={MODEL:r.model,Code:r.code,Des:r.description};typeDisplayOptionsForArea(tabInfo[currentTab].area).forEach(t=>row[t]=r.byType[t]||0);row["Tổng"]=r.total;return row;});
+ else if(currentTab==="PLAN")data=buildPlanDisplayRows().map(r=>({"Plan date":planDateOf(r.plan),"Master date":r.plan.master||"","Số PO":r.plan.po_number||"","Mã Kit":r.plan.kit_code||"","Model Code":r.plan.model_code||"",Rear:r.rear,"Q'ty":r.qty,L1:r.l1,L2:r.l2,L3:r.l3,Nợ:r.l1+r.l2+r.l3-r.qty,"Thị trường":r.plan.market||"","Loại PO":r.plan.po_type||"","Ghi chú Planner":r.plan.planner_note||""}));
  else if(currentTab==="KHOACH")data=productionPlans.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim())).map(r=>({"Plan Date":planDateOf(r),"Mã Kit":r.kit_code||"","Số PO":r.po_number||"","Loại PO":r.po_type||"",Model:r.model||"","Model Code":r.model_code||"","Plan Q'ty":r.plan_qty,"Ghi chú Planner":r.planner_note||""}));
  else if(currentTab==="CODE")data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(code_total=>({"Code tổng":code_total,Code:r.code,Des:r.description,MODEL:r.model||""}))});
  else data=transactions.filter(r=>currentTab==="HISTORY"||r.area===tabInfo[currentTab].area).map(r=>({
@@ -883,7 +901,7 @@ async function importExcel(file){
   if(currentTab==="KHOACH"){
    const toText=(v)=>{if(v instanceof Date&&!Number.isNaN(v.getTime()))return v.toISOString().slice(0,10);return String(v??"").trim()};
    const toTimeText=(v)=>{if(v instanceof Date&&!Number.isNaN(v.getTime()))return v.toTimeString().slice(0,5);if(typeof v==="number"&&v>=0&&v<1){const mins=Math.round(v*1440);return String(Math.floor(mins/60)).padStart(2,"0")+":"+String(mins%60).padStart(2,"0");}return String(v??"").trim()};
-   const allRows=items.map((r,i)=>({rowNo:i+2,master:toText(excelValue(r,["Master date","Master Date","Master"])),kit_code:toText(excelValue(r,["Mã Kit","Ma Kit","Kit Code"])),po_number:toText(excelValue(r,["Số PO","So PO","PO Number"])),po_type:toText(excelValue(r,["Loại PO","Loai PO","PO Type"])),model:toText(excelValue(r,["Model","MODEL"])),model_code:toText(excelValue(r,["Model Code","Code tổng","Code Tong"])).toUpperCase(),plan_qty:parseExcelQty(excelValue(r,["Plan Q'ty","Plan Qty","Plan Quantity"])),produced_qty:optionalExcelQty(excelValue(r,["Đã SX","Da SX","Produced Qty"])),remain_qty:optionalExcelQty(excelValue(r,["Remain","Còn lại","Remaining"])),plan_date:toText(excelValue(r,["Plan date","Plan Date"])),plan_start:toTimeText(excelValue(r,["Plan Start"])),plan_end:toTimeText(excelValue(r,["Time hoàn thành PO","Plan End"])),master_line:toText(excelValue(r,["Line GMES","Master Line"])),assigned_line:toText(excelValue(r,["Line ấn định","Line an dinh","Assigned Line"])),plan_status:toText(excelValue(r,["Plan Status"])),planner_note:toText(excelValue(r,["Ghi chú Planner","Ghi chu Planner","Planner Note"]))})).filter(r=>r.master||r.kit_code||r.po_number||r.model_code);
+   const allRows=items.map((r,i)=>({rowNo:i+2,master:toText(excelValue(r,["Master date","Master Date","Master"])),kit_code:toText(excelValue(r,["Mã Kit","Ma Kit","Kit Code"])),po_number:toText(excelValue(r,["Số PO","So PO","PO Number"])),po_type:toText(excelValue(r,["Loại PO","Loai PO","PO Type"])),model:toText(excelValue(r,["Model","MODEL"])),model_code:toText(excelValue(r,["Model Code","Code tổng","Code Tong"])).toUpperCase(),plan_qty:parseExcelQty(excelValue(r,["Plan Q'ty","Plan Qty","Plan Quantity"])),produced_qty:optionalExcelQty(excelValue(r,["Đã SX","Da SX","Produced Qty"])),remain_qty:optionalExcelQty(excelValue(r,["Remain","Còn lại","Remaining"])),plan_date:toText(excelValue(r,["Plan date","Plan Date"])),plan_start:toTimeText(excelValue(r,["Plan Start"])),plan_end:toTimeText(excelValue(r,["Time hoàn thành PO","Plan End"])),master_line:toText(excelValue(r,["Line GMES","Master Line"])),assigned_line:toText(excelValue(r,["Line ấn định","Line an dinh","Assigned Line"])),plan_status:toText(excelValue(r,["Plan Status"])),market:toText(excelValue(r,["Thị trường","Thi truong","Market"])),planner_note:toText(excelValue(r,["Ghi chú Planner","Ghi chu Planner","Planner Note"]))})).filter(r=>r.master||r.kit_code||r.po_number||r.model_code);
    const excludedUPL=allRows.filter(r=>/^UPL/i.test(String(r.po_number||"").trim())).length;
    const rows=allRows.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim()));
    const errors=[];for(const r of rows){if(!r.plan_date)errors.push(`Dòng ${r.rowNo}: thiếu Plan Date.`);if(!r.kit_code)errors.push(`Dòng ${r.rowNo}: thiếu Mã Kit.`);if(!r.po_number)errors.push(`Dòng ${r.rowNo}: thiếu Số PO.`);if(!r.model_code)errors.push(`Dòng ${r.rowNo}: thiếu Model Code.`);if(!Number.isFinite(r.plan_qty)||r.plan_qty<0)errors.push(`Dòng ${r.rowNo}: Plan Q'ty phải là số không âm.`);if(r.produced_qty!==null&&(!Number.isFinite(r.produced_qty)||r.produced_qty<0))errors.push(`Dòng ${r.rowNo}: Đã SX phải là số không âm.`);if(r.remain_qty!==null&&(!Number.isFinite(r.remain_qty)||r.remain_qty<0))errors.push(`Dòng ${r.rowNo}: Remain phải là số không âm.`);}
