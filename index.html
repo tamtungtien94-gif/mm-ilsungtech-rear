@@ -195,8 +195,16 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
  </form>
 </div></div>
 <script>
-const SUPABASE_URL=window.MM_CONFIG?.SUPABASE_URL||"";
-const SUPABASE_KEY=window.MM_CONFIG?.SUPABASE_PUBLISHABLE_KEY||"";
+// Hỗ trợ cả tên key cũ và mới trong config.js để tránh db=null khi nâng cấp phiên bản.
+const MM_SUPABASE_CONFIG=window.MM_CONFIG||window.SUPABASE_CONFIG||{};
+const SUPABASE_URL=MM_SUPABASE_CONFIG.SUPABASE_URL||MM_SUPABASE_CONFIG.URL||window.SUPABASE_URL||"";
+const SUPABASE_KEY=MM_SUPABASE_CONFIG.SUPABASE_PUBLISHABLE_KEY
+ ||MM_SUPABASE_CONFIG.SUPABASE_ANON_KEY
+ ||MM_SUPABASE_CONFIG.ANON_KEY
+ ||MM_SUPABASE_CONFIG.SUPABASE_KEY
+ ||window.SUPABASE_ANON_KEY
+ ||window.SUPABASE_KEY
+ ||"";
 const $=id=>document.getElementById(id);
 const areas={REAR:"REAR",FG:"THÀNH PHẨM",WD:"WD",RMA:"RMA"};
 const typeOptions=["OK","NG","TP SX","TP WIP","IQC","UPK"];
@@ -270,11 +278,21 @@ function signed(t){const qty=(t.movement==="Nhập"&&t.transfer_ref&&t.confirmed
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
 function modelMap(){return new Map(codes.map(c=>[c.code,c.model||""]))}
 async function init(){
- if(!SUPABASE_URL||!SUPABASE_KEY||!window.supabase){$("loginMsg").textContent="Thiếu cấu hình Supabase. Kiểm tra config.js.";return}
- db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
- const {data}=await db.auth.getSession();session=data.session;
- db.auth.onAuthStateChange((_event,s)=>{session=s;if(s)showApp();else showLogin()});
- if(session)showApp()
+ try{
+  if(!SUPABASE_URL||!SUPABASE_KEY||!window.supabase||typeof window.supabase.createClient!=="function"){
+   $("loginMsg").textContent="Chưa khởi tạo được Supabase. Kiểm tra config.js (SUPABASE_URL và SUPABASE_PUBLISHABLE_KEY hoặc SUPABASE_ANON_KEY) và kết nối mạng.";
+   $("loginBtn").disabled=true;return;
+  }
+  db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+  if(!db||!db.auth)throw new Error("Không tạo được Supabase client. Kiểm tra URL và key trong config.js.");
+  const {data}=await db.auth.getSession();session=data.session;
+  db.auth.onAuthStateChange((_event,s)=>{session=s;if(s)showApp();else showLogin()});
+  if(session)showApp();
+ }catch(err){
+  db=null;
+  $("loginMsg").textContent="Lỗi khởi tạo Supabase: "+(err?.message||String(err));
+  $("loginBtn").disabled=true;
+ }
 }
 async function showApp(){
  $("loginBox").classList.add("hidden");$("app").classList.remove("hidden");
@@ -1261,6 +1279,7 @@ document.querySelectorAll("[data-iqc-subtab]").forEach(b=>b.onclick=()=>{
  $("search").value="";currentPage=1;render();
 });
 $("loginBtn").onclick=async()=>{
+ if(!db||!db.auth){$("loginMsg").textContent="Supabase chưa khởi tạo. Kiểm tra config.js và tải lại trang.";return;}
  const identifier=$("email").value.trim(),password=$("password").value;
  if(!identifier||!password){$("loginMsg").textContent="Nhập mã nhân viên/Gmail và mật khẩu.";return;}
  $("loginBtn").disabled=true;$("loginMsg").textContent="Đang xác thực...";
