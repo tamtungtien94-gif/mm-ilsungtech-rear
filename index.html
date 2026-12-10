@@ -194,6 +194,19 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
   <div class="dialogfoot"><button type="button" class="secondary" id="cancelAdminResetPasswordBtn">Hủy</button><button type="submit" id="confirmAdminResetPasswordBtn">Xác nhận reset</button></div>
  </form>
 </div></div>
+<div class="modal" id="changePasswordModal"><div class="dialog" style="width:min(440px,100%)">
+  <h2>ĐỔI MẬT KHẨU</h2>
+  <p class="hint">Đặt mật khẩu mới cho tài khoản đang đăng nhập. Mật khẩu tối thiểu 6 ký tự.</p>
+  <form id="changePasswordForm">
+    <div class="formgrid">
+      <div class="field full"><label>Mật khẩu mới</label><input name="new_password" type="password" minlength="6" autocomplete="new-password" required></div>
+      <div class="field full"><label>Nhập lại mật khẩu mới</label><input name="confirm_password" type="password" minlength="6" autocomplete="new-password" required></div>
+    </div>
+    <p id="changePasswordMsg" class="hint"></p>
+    <div class="dialogfoot"><button type="button" class="secondary" id="cancelChangePasswordBtn">Hủy</button><button type="submit" id="saveChangePasswordBtn">Xác nhận đổi mật khẩu</button></div>
+  </form>
+</div></div>
+
 <script>
 // Hỗ trợ cả tên key cũ và mới trong config.js để tránh db=null khi nâng cấp phiên bản.
 const MM_SUPABASE_CONFIG=window.MM_CONFIG||window.SUPABASE_CONFIG||{};
@@ -1353,18 +1366,7 @@ $('createClearAll').onclick=()=>document.querySelectorAll('#createPermissionMatr
 init();
 </script>
 
-<div class="modal" id="changePasswordModal"><div class="dialog" style="width:min(440px,100%)">
-  <h2>ĐỔI MẬT KHẨU</h2>
-  <p class="hint">Đặt mật khẩu mới cho tài khoản đang đăng nhập. Mật khẩu tối thiểu 6 ký tự.</p>
-  <form id="changePasswordForm">
-    <div class="formgrid">
-      <div class="field full"><label>Mật khẩu mới</label><input name="new_password" type="password" minlength="6" autocomplete="new-password" required></div>
-      <div class="field full"><label>Nhập lại mật khẩu mới</label><input name="confirm_password" type="password" minlength="6" autocomplete="new-password" required></div>
-    </div>
-    <p id="changePasswordMsg" class="hint"></p>
-    <div class="dialogfoot"><button type="button" class="secondary" id="cancelChangePasswordBtn">Hủy</button><button type="submit" id="saveChangePasswordBtn">Xác nhận đổi mật khẩu</button></div>
-  </form>
-</div></div>
+
 
 
 
