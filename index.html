@@ -880,7 +880,9 @@ async function saveForm(e){
 };
 function templateRows(){
  if(currentTab==="KHOACH")return {name:"Mau_KE_HOACH",headers:["Line ấn định","Plan date","Line GMES","Model","Master date","Model Code","Số PO","Plan Q'ty","Thị trường","Plan Start","Time hoàn thành PO","Time input muộn nhất","Ghi chú Planner","Mã Kit","Loại PO"],rows:[["LINE-A","2026-12-09","LINE-A","S958","2026-12-09","CT001","PO001",100,"Domestic","08:00","20:00","19:00","Ghi chú kế hoạch","KIT001","MP"]]};
- const a=tabInfo[currentTab].area;
+ if(currentTab==="CODE")return {name:"Mau_BOM_CODE",headers:["Code tổng","Code","Des","MODEL"],rows:[["CT001","GH02-29024A","Mô tả vật liệu","S958"]]};
+ const a=tabInfo[currentTab]?.area;
+ if(!a)throw new Error("Tab này không hỗ trợ tải file mẫu Excel.");
  const noTotal=["REAR","IQC","WD","RMA"].includes(currentTab);
  let headers=noTotal?["Code","Q'ty","Loại","Tình trạng","Remark"]:["Code","Code tổng","Q'ty","Loại","Tình trạng","Remark"];
  const defaultType=typeOptionsForArea(a)[0];
@@ -901,9 +903,23 @@ function formatExcelSheet(ws,headers,rows){
  ws["!sheetViews"]=[{showGridLines:false}];
 }
 function downloadTemplate(){
- const t=templateRows(),ws=XLSX.utils.aoa_to_sheet([t.headers,...t.rows]),wb=XLSX.utils.book_new();
- formatExcelSheet(ws,t.headers,t.rows);
- XLSX.utils.book_append_sheet(wb,ws,"Import");XLSX.writeFile(wb,t.name+".xlsx");
+ try{
+  const t=templateRows();
+  if(window.XLSX?.utils?.aoa_to_sheet){
+   const ws=XLSX.utils.aoa_to_sheet([t.headers,...t.rows]),wb=XLSX.utils.book_new();
+   formatExcelSheet(ws,t.headers,t.rows);
+   XLSX.utils.book_append_sheet(wb,ws,"Import");XLSX.writeFile(wb,t.name+".xlsx");
+   return;
+  }
+  // Fallback: Excel-compatible UTF-8 CSV when the XLSX CDN is unavailable/blocked.
+  const quote=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
+  const csv="\\uFEFF"+[t.headers,...t.rows].map(row=>row.map(quote).join(",")).join("\\r\\n");
+  const blob=new Blob([csv],{type:"text/csv;charset=utf-8;"});
+  const url=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=url;a.download=t.name+".csv";document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1500);
+  notify("Đã tải file mẫu CSV tương thích Excel. Thư viện tạo XLSX hiện không tải được.");
+ }catch(err){notify("Không tải được file mẫu: "+(err?.message||String(err)),true);}
 }
 function exportExcel(){
  if(!isAdmin&&!myPermissions?.[currentTab]?.excel){notify("Bạn không có quyền xuất Excel ở tab này.",true);return}
@@ -1278,7 +1294,7 @@ function updatePermissionControls(){
  const canAdd=tab==="CODE"?can("CODE","add"):(tab==="KHOACH"?false:(areaTab&&(can(tab,"in")||can(tab,"out"))));
  $("addBtn").classList.toggle("hidden",!canAdd);
  $("exportBtn").classList.toggle("hidden",!can(tab,"excel"));
- $("templateBtn").classList.toggle("hidden",!can(tab,"excel")||tab==="STOCK"||tab==="HISTORY");
+ $("templateBtn").classList.toggle("hidden",!can(tab,"excel")||["STOCK","HISTORY","PLAN"].includes(tab));
  const importAllowed=tab==="KHOACH"?can("KHOACH","add"):tab==="CODE"?(can("CODE","add")||can("CODE","edit")):(areaTab&&(can(tab,"in")||can(tab,"out")));
  $("excelFile").disabled=!importAllowed;
  $("actions").querySelector('label[for="excelFile"]').classList.toggle("hidden",!importAllowed);
