@@ -379,7 +379,7 @@ async function fetchAllRows(table,columns,orders){
  }
  return all;
 }
-async function loadAll(){
+async function loadAll(expectedUid,expectedGeneration){
  hideNotify();
  const errors=[];
  const jobs=[
