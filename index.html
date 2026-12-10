@@ -181,6 +181,19 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="./config.js"></script>
+<div class="modal" id="adminResetPasswordModal"><div class="dialog" style="width:min(460px,100%)">
+ <h2>ADM – RESET MẬT KHẨU NHÂN VIÊN</h2>
+ <p class="hint" id="adminResetTarget"></p>
+ <form id="adminResetPasswordForm"><input type="hidden" id="adminResetUserId">
+  <div class="formgrid">
+   <div class="field full"><label>Mật khẩu mới</label><input id="adminResetNewPassword" type="password" minlength="6" autocomplete="new-password" required></div>
+   <div class="field full"><label>Nhập lại mật khẩu mới</label><input id="adminResetConfirmPassword" type="password" minlength="6" autocomplete="new-password" required></div>
+  </div>
+  <p class="hint">ADM chỉ có thể đặt mật khẩu mới; không thể xem mật khẩu hiện tại vì Supabase lưu mật khẩu dưới dạng bảo vệ.</p>
+  <p class="hint" id="adminResetPasswordMsg"></p>
+  <div class="dialogfoot"><button type="button" class="secondary" id="cancelAdminResetPasswordBtn">Hủy</button><button type="submit" id="confirmAdminResetPasswordBtn">Xác nhận reset</button></div>
+ </form>
+</div></div>
 <script>
 const SUPABASE_URL=window.MM_CONFIG?.SUPABASE_URL||"";
 const SUPABASE_KEY=window.MM_CONFIG?.SUPABASE_PUBLISHABLE_KEY||"";
@@ -1335,18 +1348,6 @@ init();
 </div></div>
 
 
-<div class="modal" id="adminResetPasswordModal"><div class="dialog" style="width:min(460px,100%)">
- <h2>ADM – RESET MẬT KHẨU NHÂN VIÊN</h2>
- <p class="hint" id="adminResetTarget"></p>
- <form id="adminResetPasswordForm"><input type="hidden" id="adminResetUserId">
-  <div class="formgrid">
-   <div class="field full"><label>Mật khẩu mới</label><input id="adminResetNewPassword" type="password" minlength="6" autocomplete="new-password" required></div>
-   <div class="field full"><label>Nhập lại mật khẩu mới</label><input id="adminResetConfirmPassword" type="password" minlength="6" autocomplete="new-password" required></div>
-  </div>
-  <p class="hint">ADM chỉ có thể đặt mật khẩu mới; không thể xem mật khẩu hiện tại vì Supabase lưu mật khẩu dưới dạng bảo vệ.</p>
-  <p class="hint" id="adminResetPasswordMsg"></p>
-  <div class="dialogfoot"><button type="button" class="secondary" id="cancelAdminResetPasswordBtn">Hủy</button><button type="submit" id="confirmAdminResetPasswordBtn">Xác nhận reset</button></div>
- </form>
-</div></div>
+
 
 </body></html>
