@@ -325,7 +325,7 @@ async function showApp(){
  actorDisplayName=displayName;$("userState").textContent=displayName;
  // Khôi phục tab cuối cùng theo từng tài khoản sau khi tải quyền.
  const savedTab=localStorage.getItem("mm_last_tab_"+(session?.user?.id||""));
- const allowedTabs=isAdmin?["STOCK","REAR","FG","WD","RMA","HISTORY","CODE","KHOACH","ACCOUNTS"]:PERM_TABS.filter(([key])=>myPermissions?.[key]?.view).map(([key])=>key);
+ const allowedTabs=isAdmin?["STOCK","PLAN","REAR","IQC","FG","WD","RMA","HISTORY","CODE","KHOACH","ACCOUNTS"]:PERM_TABS.filter(([key])=>myPermissions?.[key]?.view).map(([key])=>key);
  const defaultTab=isAdmin?"STOCK":(allowedTabs[0]||"STOCK");
  const targetTab=(savedTab&&allowedTabs.includes(savedTab))?savedTab:defaultTab;
  setTab(targetTab);
@@ -1035,7 +1035,7 @@ async function importExcel(file){
 }
 
 const ADMIN_EMAIL="tamtungtien95@gmail.com";
-const PERM_TABS=[ ["STOCK","TỒN"],["REAR","REAR"],["IQC","IQC"],["FG","THÀNH PHẨM"],["WD","WD"],["RMA","RMA"],["HISTORY","LỊCH SỬ"],["CODE","BOM"],["KHOACH","KẾ HOẠCH"] ];
+const PERM_TABS=[ ["STOCK","TỒN"],["PLAN","PLAN"],["REAR","REAR"],["IQC","IQC"],["FG","THÀNH PHẨM"],["WD","WD"],["RMA","RMA"],["HISTORY","LỊCH SỬ"],["CODE","BOM"],["KHOACH","KẾ HOẠCH"] ];
 const PERM_ACTIONS=[["view","Xem"],["in","Nhập"],["out","Xuất"],["edit","Sửa"],["delete","Xóa"],["excel","Excel"],["add","Thêm"]];
 let isAdmin=false, myPermissions={}, accountCache=[], editingAccountId=null, editingAccountRow=null, editingAccountMode="edit";
 function can(tab,action){return isAdmin||myPermissions?.[tab]?.[action]===true;}
