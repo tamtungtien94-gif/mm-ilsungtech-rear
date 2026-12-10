@@ -346,20 +346,32 @@ async function fetchAllRows(table,columns,orders){
 }
 async function loadAll(){
  hideNotify();
- try{
-  const [c,l,t,k]=await Promise.all([
-   fetchAllRows("code_master","code_total,code,description,model,created_at,updated_at",[{column:"code"}]),
-   fetchAllRows("code_total_links","code_total,code",[{column:"code_total"}]),
-   fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]),
-   fetchAllRows("material_production_plans","*",[{column:"created_at",ascending:false}])
-  ]);
-  codes=c;codeLinks=l;transactions=t;productionPlans=k;
-  try{planAllocations=await fetchAllRows("material_plan_rear_allocations","*",[{column:"updated_at",ascending:false}]);}catch(_){planAllocations=[];}
-  rebuildTransferIndex();
-  try{const employees=await fetchAllRows("employee_accounts","user_id,full_name,email",[{column:"full_name"}]);employeeNameMap=new Map((employees||[]).map(x=>[x.user_id,x.full_name||x.email||x.user_id]));}catch(_){employeeNameMap=new Map();}
-  refreshPlanDateFilter();render();
- }catch(error){notify("Lỗi tải dữ liệu: "+(error?.message||String(error)),true);}
+ const errors=[];
+ const jobs=[
+  ["Danh mục BOM",()=>fetchAllRows("code_master","code_total,code,description,model,created_at,updated_at",[{column:"code"}]),rows=>{codes=rows||[]}],
+  ["Liên kết Code tổng",()=>fetchAllRows("code_total_links","code_total,code",[{column:"code_total"}]),rows=>{codeLinks=rows||[]}],
+  ["Giao dịch kho",()=>fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]),rows=>{transactions=rows||[]}],
+  ["Kế hoạch",()=>fetchAllRows("material_production_plans","*",[{column:"created_at",ascending:false}]),rows=>{productionPlans=rows||[]}],
+  ["Phân bổ kế hoạch",()=>fetchAllRows("material_plan_rear_allocations","*",[{column:"updated_at",ascending:false}]),rows=>{planAllocations=rows||[]}],
+  ["Tài khoản nhân viên",()=>fetchAllRows("employee_accounts","user_id,full_name,email",[{column:"full_name"}]),rows=>{employeeNameMap=new Map((rows||[]).map(x=>[x.user_id,x.full_name||x.email||x.user_id]))}]
+ ];
+ const results=await Promise.all(jobs.map(async ([label,load,apply])=>{
+  try{const rows=await load();apply(rows);return {label,ok:true};}
+  catch(error){errors.push(label+": "+(error?.message||String(error)));return {label,ok:false};}
+ }));
+ rebuildTransferIndex();
+ refreshPlanDateFilter();
+ render();
+ if(errors.length){
+  const codeError=errors.find(x=>x.startsWith("Danh mục BOM:"));
+  const txError=errors.find(x=>x.startsWith("Giao dịch kho:"));
+  const details=errors.join(" | ");
+  notify("Một số dữ liệu không tải được: "+details,true);
+ }else{
+  hideNotify();
+ }
 }
+
 function setTab(tab){
  // Lưu bản nháp của tab hiện tại trước khi chuyển sang tab khác.
  saveTxDraft();
