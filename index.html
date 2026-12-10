@@ -88,6 +88,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       <label class="filelabel secondary" for="excelFile">Import Excel</label><input id="excelFile" type="file" accept=".xlsx,.xls,.csv" class="hidden">
       <button class="secondary" id="exportBtn">Export Excel</button>
       <button class="secondary" id="addBtn">+ Thêm dữ liệu</button>
+      <button class="secondary" id="changePasswordBtn">Đổi mật khẩu</button>
       <button class="secondary" id="logoutBtn">Đăng xuất</button>
     </div>
   </div>
@@ -1062,12 +1063,13 @@ function renderAccounts(){
   const status=x.is_linked?(x.is_active?'Đang hoạt động':'Đã khóa'):'Chưa liên kết hồ sơ';
   const statusClass=x.is_linked?(x.is_active?'in':'out'):'';
   const action=admin?'<span class="hint">Tài khoản quản trị – không chỉnh sửa</span>':
-    (x.is_linked?`<button class="secondary" data-account-edit="${esc(x.user_id)}">Phân quyền</button> <button class="${x.is_active?'danger':'secondary'}" data-account-toggle="${esc(x.user_id)}">${x.is_active?'Khóa':'Mở khóa'}</button>`:
+    (x.is_linked?`<button class="secondary" data-account-edit="${esc(x.user_id)}">Phân quyền</button> <button class="secondary" data-account-reset="${esc(x.user_id)}">Reset mật khẩu</button> <button class="${x.is_active?'danger':'secondary'}" data-account-toggle="${esc(x.user_id)}">${x.is_active?'Khóa':'Mở khóa'}</button>`:
     `<button class="secondary" data-account-link="${esc(x.user_id)}">Liên kết hồ sơ</button>`);
   return `<tr><td><b>${esc(x.employee_id||'—')}</b></td><td>${esc(x.full_name||'—')}</td><td>${esc(x.email||'')}</td><td><span class="badge ${statusClass}">${status}</span>${admin?' <span class="badge">ADM</span>':''}</td><td>${esc(String(x.created_at||'').slice(0,10))}</td><td>${action}</td></tr>`;
  }).join(''):'<tr><td colspan="6" class="empty">Không tìm thấy tài khoản</td></tr>';
  document.querySelectorAll('[data-account-edit]').forEach(b=>b.onclick=()=>editAccount(b.dataset.accountEdit));
  document.querySelectorAll('[data-account-toggle]').forEach(b=>b.onclick=()=>toggleAccount(b.dataset.accountToggle));
+ document.querySelectorAll('[data-account-reset]').forEach(b=>b.onclick=()=>openAdminResetPassword(b.dataset.accountReset));
  document.querySelectorAll('[data-account-link]').forEach(b=>b.onclick=()=>linkAuthAccount(b.dataset.accountLink));
 }
 async function linkAuthAccount(userId){
@@ -1132,6 +1134,37 @@ async function toggleAccount(userId){
  if(error){notify('Không thể cập nhật trạng thái: '+error.message,true);return;}
  notify(`Đã ${active?'mở khóa':'khóa'} tài khoản ${row.employee_id}.`);await loadAccounts();
 }
+function openAdminResetPassword(userId){
+ if(!isAdmin){notify('Chỉ ADM được reset mật khẩu.',true);return;}
+ const row=accountCache.find(x=>x.user_id===userId);
+ if(!row||!row.is_linked||String(row.email||'').toLowerCase()===ADMIN_EMAIL){notify('Không thể reset tài khoản này.',true);return;}
+ $('adminResetPasswordForm').reset();$('adminResetPasswordMsg').textContent='';
+ $('adminResetUserId').value=userId;
+ $('adminResetTarget').textContent=`${row.employee_id||''} – ${row.full_name||''} (${row.email||''})`;
+ $('adminResetPasswordModal').classList.add('open');
+}
+$('cancelAdminResetPasswordBtn').onclick=()=>$('adminResetPasswordModal').classList.remove('open');
+$('adminResetPasswordModal').onclick=e=>{if(e.target===$('adminResetPasswordModal'))$('adminResetPasswordModal').classList.remove('open');};
+$('adminResetPasswordForm').onsubmit=async e=>{
+ e.preventDefault();if(!isAdmin)return;
+ const userId=$('adminResetUserId').value;
+ const password=$('adminResetNewPassword').value;
+ const confirmPassword=$('adminResetConfirmPassword').value;
+ if(password.length<6){$('adminResetPasswordMsg').textContent='Mật khẩu phải có ít nhất 6 ký tự.';return;}
+ if(password!==confirmPassword){$('adminResetPasswordMsg').textContent='Mật khẩu nhập lại không khớp.';return;}
+ if(!confirm('Xác nhận đặt mật khẩu mới cho tài khoản nhân viên này?'))return;
+ $('confirmAdminResetPasswordBtn').disabled=true;$('adminResetPasswordMsg').textContent='Đang reset mật khẩu...';
+ try{
+  const {data,error}=await db.functions.invoke('admin-reset-user-password',{body:{user_id:userId,password}});
+  if(error)throw error;
+  if(data?.error)throw new Error(data.error);
+  $('adminResetPasswordMsg').textContent='Reset mật khẩu thành công. Hãy thông báo mật khẩu mới an toàn cho nhân viên.';
+  notify('Đã reset mật khẩu nhân viên.');
+  setTimeout(()=>$('adminResetPasswordModal').classList.remove('open'),1200);
+ }catch(err){$('adminResetPasswordMsg').textContent='Không reset được: '+(err?.message||String(err));}
+ finally{$('confirmAdminResetPasswordBtn').disabled=false;}
+};
+
 function updatePermissionControls(){
  const tab=currentTab,areaTab=["REAR","IQC","FG","WD","RMA"].includes(tab);
  const canAdd=tab==="CODE"?can("CODE","add"):(tab==="KHOACH"?false:(areaTab&&(can(tab,"in")||can(tab,"out"))));
@@ -1234,6 +1267,27 @@ $("loginBtn").onclick=async()=>{
  }catch(err){$("loginMsg").textContent=err.message||"Đăng nhập không thành công.";}
  finally{$("loginBtn").disabled=false;}
 };
+$("changePasswordBtn").onclick=()=>{
+  $("changePasswordForm").reset();$("changePasswordMsg").textContent="";$("changePasswordModal").classList.add("open");
+};
+$("cancelChangePasswordBtn").onclick=()=>$("changePasswordModal").classList.remove("open");
+$("changePasswordModal").onclick=e=>{if(e.target===$("changePasswordModal"))$("changePasswordModal").classList.remove("open")};
+$("changePasswordForm").onsubmit=async e=>{
+  e.preventDefault();
+  const f=new FormData(e.target),password=String(f.get("new_password")||""),confirmPassword=String(f.get("confirm_password")||"");
+  if(password.length<6){$("changePasswordMsg").textContent="Mật khẩu phải có ít nhất 6 ký tự.";return;}
+  if(password!==confirmPassword){$("changePasswordMsg").textContent="Mật khẩu nhập lại không khớp.";return;}
+  if(!session?.user){$("changePasswordMsg").textContent="Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";return;}
+  $("saveChangePasswordBtn").disabled=true;$("changePasswordMsg").textContent="Đang cập nhật mật khẩu...";
+  try{
+    const {error}=await db.auth.updateUser({password});
+    if(error)throw error;
+    $("changePasswordMsg").textContent="Đổi mật khẩu thành công.";
+    notify("Đổi mật khẩu thành công.");
+    setTimeout(()=>$("changePasswordModal").classList.remove("open"),700);
+  }catch(err){$("changePasswordMsg").textContent="Không đổi được mật khẩu: "+(err?.message||String(err));}
+  finally{$("saveChangePasswordBtn").disabled=false;}
+};
 $("logoutBtn").onclick=()=>db.auth.signOut();
 $("addBtn").onclick=()=>currentTab==="CODE"?openCode():openTx();
 $("cancelBtn").onclick=closeModal;$("modal").onclick=e=>{if(e.target===$("modal"))closeModal()};
@@ -1266,4 +1320,33 @@ $('createClearAll').onclick=()=>document.querySelectorAll('#createPermissionMatr
 
 init();
 </script>
+
+<div class="modal" id="changePasswordModal"><div class="dialog" style="width:min(440px,100%)">
+  <h2>ĐỔI MẬT KHẨU</h2>
+  <p class="hint">Đặt mật khẩu mới cho tài khoản đang đăng nhập. Mật khẩu tối thiểu 6 ký tự.</p>
+  <form id="changePasswordForm">
+    <div class="formgrid">
+      <div class="field full"><label>Mật khẩu mới</label><input name="new_password" type="password" minlength="6" autocomplete="new-password" required></div>
+      <div class="field full"><label>Nhập lại mật khẩu mới</label><input name="confirm_password" type="password" minlength="6" autocomplete="new-password" required></div>
+    </div>
+    <p id="changePasswordMsg" class="hint"></p>
+    <div class="dialogfoot"><button type="button" class="secondary" id="cancelChangePasswordBtn">Hủy</button><button type="submit" id="saveChangePasswordBtn">Xác nhận đổi mật khẩu</button></div>
+  </form>
+</div></div>
+
+
+<div class="modal" id="adminResetPasswordModal"><div class="dialog" style="width:min(460px,100%)">
+ <h2>ADM – RESET MẬT KHẨU NHÂN VIÊN</h2>
+ <p class="hint" id="adminResetTarget"></p>
+ <form id="adminResetPasswordForm"><input type="hidden" id="adminResetUserId">
+  <div class="formgrid">
+   <div class="field full"><label>Mật khẩu mới</label><input id="adminResetNewPassword" type="password" minlength="6" autocomplete="new-password" required></div>
+   <div class="field full"><label>Nhập lại mật khẩu mới</label><input id="adminResetConfirmPassword" type="password" minlength="6" autocomplete="new-password" required></div>
+  </div>
+  <p class="hint">ADM chỉ có thể đặt mật khẩu mới; không thể xem mật khẩu hiện tại vì Supabase lưu mật khẩu dưới dạng bảo vệ.</p>
+  <p class="hint" id="adminResetPasswordMsg"></p>
+  <div class="dialogfoot"><button type="button" class="secondary" id="cancelAdminResetPasswordBtn">Hủy</button><button type="submit" id="confirmAdminResetPasswordBtn">Xác nhận reset</button></div>
+ </form>
+</div></div>
+
 </body></html>
