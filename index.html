@@ -290,6 +290,22 @@ function today(){const d=new Date();return `${d.getFullYear()}-${String(d.getMon
 function signed(t){const qty=(t.movement==="Nhập"&&t.transfer_ref&&t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?n(t.confirmed_qty):n(t.qty);return t.movement==="Nhập"?qty:-n(t.qty)}
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
 function modelMap(){return new Map(codes.map(c=>[c.code,c.model||""]))}
+let activeAppUserId=null,appLoadPromise=null,appGeneration=0;
+async function processAuthSession(nextSession){
+ session=nextSession||null;
+ if(!session?.user?.id){
+  activeAppUserId=null;appLoadPromise=null;appGeneration++;
+  isAdmin=false;myPermissions={};codes=[];codeLinks=[];transactions=[];productionPlans=[];planAllocations=[];
+  showLogin();return;
+ }
+ const uid=session.user.id;
+ if(activeAppUserId===uid&&appLoadPromise)return appLoadPromise;
+ if(activeAppUserId===uid&&$("app")&&!$("app").classList.contains("hidden"))return;
+ activeAppUserId=uid;
+ const generation=++appGeneration;
+ appLoadPromise=showApp(uid,generation);
+ return appLoadPromise;
+}
 async function init(){
  try{
   if(!SUPABASE_URL||!SUPABASE_KEY||!window.supabase||typeof window.supabase.createClient!=="function"){
@@ -298,18 +314,20 @@ async function init(){
   }
   db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
   if(!db||!db.auth)throw new Error("Không tạo được Supabase client. Kiểm tra URL và key trong config.js.");
-  const {data}=await db.auth.getSession();session=data.session;
-  db.auth.onAuthStateChange((_event,s)=>{session=s;if(s)showApp();else showLogin()});
-  if(session)showApp();
+  db.auth.onAuthStateChange((_event,s)=>{void processAuthSession(s)});
+  const {data,error}=await db.auth.getSession();
+  if(error)throw error;
+  await processAuthSession(data.session);
  }catch(err){
   db=null;
   $("loginMsg").textContent="Lỗi khởi tạo Supabase: "+(err?.message||String(err));
   $("loginBtn").disabled=true;
  }
 }
-async function showApp(){
+async function showApp(uid,generation){
  $("loginBox").classList.add("hidden");$("app").classList.remove("hidden");
  await loadMyPermissions();
+ if(generation!==appGeneration||session?.user?.id!==uid)return;
  // Hiển thị họ tên nhân viên thay vì địa chỉ email nội bộ của tài khoản chỉ dùng ID.
  let displayName=isAdmin?"ADM":(session?.user?.user_metadata?.full_name||"");
  if(!isAdmin && session?.user?.id){
@@ -322,16 +340,21 @@ async function showApp(){
   const email=session?.user?.email||"";
   displayName=email.endsWith("@login.invalid")?"Đã đăng nhập":email;
  }
+ if(generation!==appGeneration||session?.user?.id!==uid)return;
  actorDisplayName=displayName;$("userState").textContent=displayName;
  // Khôi phục tab cuối cùng theo từng tài khoản sau khi tải quyền.
  const savedTab=localStorage.getItem("mm_last_tab_"+(session?.user?.id||""));
  const allowedTabs=isAdmin?["STOCK","PLAN","REAR","IQC","FG","WD","RMA","HISTORY","CODE","KHOACH","ACCOUNTS"]:PERM_TABS.filter(([key])=>myPermissions?.[key]?.view).map(([key])=>key);
- const defaultTab=isAdmin?"STOCK":(allowedTabs[0]||"STOCK");
+ const defaultTab=isAdmin?"STOCK":(allowedTabs[0]||"");
  const targetTab=(savedTab&&allowedTabs.includes(savedTab))?savedTab:defaultTab;
- setTab(targetTab);
- await loadAll();updatePermissionControls();
+ if(targetTab)setTab(targetTab);else notify("Tài khoản chưa được cấp quyền Xem tab nào. Vui lòng liên hệ ADM.",true);
+ await loadAll(uid,generation);
+ if(generation===appGeneration&&session?.user?.id===uid)updatePermissionControls();
 }
-function showLogin(){$("app").classList.add("hidden");$("loginBox").classList.remove("hidden");$("userState").textContent="Chưa đăng nhập"}
+function showLogin(){
+ $("app").classList.add("hidden");$("loginBox").classList.remove("hidden");$("userState").textContent="Chưa đăng nhập";
+ document.querySelectorAll('.tab[data-tab]').forEach(b=>{if(b.dataset.tab!=="ACCOUNTS")b.classList.add("hidden");});
+}
 async function fetchAllRows(table,columns,orders){
  const pageSize=1000,all=[];
  for(let offset=0;;offset+=pageSize){
@@ -356,9 +379,13 @@ async function loadAll(){
   ["Tài khoản nhân viên",()=>fetchAllRows("employee_accounts","user_id,full_name,email",[{column:"full_name"}]),rows=>{employeeNameMap=new Map((rows||[]).map(x=>[x.user_id,x.full_name||x.email||x.user_id]))}]
  ];
  const results=await Promise.all(jobs.map(async ([label,load,apply])=>{
-  try{const rows=await load();apply(rows);return {label,ok:true};}
-  catch(error){errors.push(label+": "+(error?.message||String(error)));return {label,ok:false};}
+  try{
+   const rows=await load();
+   if(expectedGeneration===appGeneration&&session?.user?.id===expectedUid)apply(rows);
+   return {label,ok:true};
+  }catch(error){errors.push(label+": "+(error?.message||String(error)));return {label,ok:false};}
  }));
+ if(expectedGeneration!==appGeneration||session?.user?.id!==expectedUid)return;
  rebuildTransferIndex();
  refreshPlanDateFilter();
  render();
@@ -373,6 +400,8 @@ async function loadAll(){
 }
 
 function setTab(tab){
+ if(!tabInfo[tab])return;
+ if(!can(tab,"view")){notify("Tài khoản chưa được cấp quyền Xem tab "+(tabInfo[tab]?.title||tab)+".",true);return;}
  // Lưu bản nháp của tab hiện tại trước khi chuyển sang tab khác.
  saveTxDraft();
  currentTab=tab;
@@ -446,6 +475,7 @@ function refreshPlanDateFilter(){
 function planAllocationKey(plan,rear){return [planDateOf(plan),String(plan.master||plan.master_date||""),String(plan.po_number||""),String(plan.kit_code||""),String(plan.model_code||"").toUpperCase(),String(rear||"").toUpperCase()].join("\u001f");}
 function buildPlanDisplayRows(){const rearModelMap=modelMap(),rows=[];plansForSelectedDate().forEach(plan=>{const mc=String(plan.model_code||"").trim().toUpperCase();if(!mc)return;const rearCodes=[...new Set(codeLinks.filter(x=>String(x.code_total||"").trim().toUpperCase()===mc).map(x=>String(x.code||"").trim()).filter(Boolean))];rearCodes.forEach(rear=>{const key=planAllocationKey(plan,rear),a=planAllocations.find(x=>planAllocationKey(x,x.rear_code)===key)||{};rows.push({plan,rear,rearModel:rearModelMap.get(rear)||plan.model||"",qty:n(plan.plan_qty),l1:n(a.l1),l2:n(a.l2),l3:n(a.l3)});});});return rows;}
 async function savePlanAllocation(index,visibleRows){
+ if(!can("PLAN","edit")){notify("Bạn chưa được cấp quyền PLAN → Sửa.",true);return;}
  const row=visibleRows[index];if(!row)return;
  const read=(selector)=>{const el=document.querySelector(`[${selector}="${index}"]`),v=Number(el?.value??0);return Number.isFinite(v)&&v>=0?v:NaN;};
  const l1=read("data-plan-l1"),l2=read("data-plan-l2"),l3=read("data-plan-l3");
@@ -575,7 +605,7 @@ function render(){
   if(currentTab==="IQC"&&iqcSubTab==="TON")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description||"")}</td><td class="num"><b>${fmt(r.total)}</b></td></tr>`;
   if(currentTab==="PLAN"){
    const p=r.plan,debt=r.l1+r.l2+r.l3-r.qty,idx=visibleData.indexOf(r);
-   return `<tr><td>${esc(planDateOf(p))}</td><td>${esc(p.master||"")}</td><td>${esc(p.po_number||"")}</td><td>${esc(p.kit_code||"")}</td><td><b>${esc(p.model_code||"")}</b></td><td><b>${esc(r.rear)}</b></td><td class="num">${fmt(r.qty)}</td><td><input type="number" min="0" step="any" value="${r.l1}" data-plan-l1="${idx}" style="width:82px"></td><td><input type="number" min="0" step="any" value="${r.l2}" data-plan-l2="${idx}" style="width:82px"></td><td><input type="number" min="0" step="any" value="${r.l3}" data-plan-l3="${idx}" style="width:82px"></td><td class="num ${debt<0?'plan-debt-negative':''}"><b>${fmt(debt)}</b></td><td>${esc(p.market||p.market_name||"")}</td><td>${esc(p.po_type||"")}</td><td style="white-space:normal;min-width:180px">${esc(p.planner_note||"")}</td><td><button type="button" data-plan-save="${idx}">Xác nhận</button></td></tr>`;
+   return `<tr><td>${esc(planDateOf(p))}</td><td>${esc(p.master||"")}</td><td>${esc(p.po_number||"")}</td><td>${esc(p.kit_code||"")}</td><td><b>${esc(p.model_code||"")}</b></td><td><b>${esc(r.rear)}</b></td><td class="num">${fmt(r.qty)}</td><td><input type="number" min="0" step="any" value="${r.l1}" data-plan-l1="${idx}" style="width:82px"></td><td><input type="number" min="0" step="any" value="${r.l2}" data-plan-l2="${idx}" style="width:82px"></td><td><input type="number" min="0" step="any" value="${r.l3}" data-plan-l3="${idx}" style="width:82px"></td><td class="num ${debt<0?'plan-debt-negative':''}"><b>${fmt(debt)}</b></td><td>${esc(p.market||p.market_name||"")}</td><td>${esc(p.po_type||"")}</td><td style="white-space:normal;min-width:180px">${esc(p.planner_note||"")}</td><td>${can("PLAN","edit")?`<button type="button" data-plan-save="${idx}">Xác nhận</button>`:'—'}</td></tr>`;
   }
   if(currentTab==="KHOACH")return `<tr><td>${esc(planDateOf(r))}</td><td>${esc(r.kit_code||"")}</td><td>${esc(r.po_number||"")}</td><td>${esc(r.po_type||"")}</td><td>${esc(r.model||"")}</td><td><b>${esc(r.model_code||"")}</b></td><td class="num">${fmt(r.plan_qty)}</td><td style="white-space:normal;min-width:220px">${esc(r.planner_note||"")}</td></tr>`;
   if(currentTab==="STOCK"){const selectedArea=$("areaFilter").value==="THÀNH PHẨM"?"TP":$("areaFilter").value;const vals=selectedArea?[{label:selectedArea,value:r[selectedArea==="TP"?"FG":selectedArea]}]:[{label:"REAR",value:r.REAR},{label:"TP",value:r.FG},{label:"WD",value:r.WD},{label:"RMA",value:r.RMA}];const total=selectedArea?vals[0].value:r.total;return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description)}</td>${vals.map(v=>`<td class="num">${fmt(v.value)}</td>`).join("")}<td class="num"><b>${fmt(total)}</b></td></tr>`;}
@@ -707,7 +737,7 @@ function bindAutocomplete(root){
   const kind=input.dataset.autocomplete,box=input.parentElement.querySelector("[data-suggestions]");
   const update=()=>{
    const q=input.value.trim().toLowerCase();let values=[];
-   if(kind==="code") values=codes.filter(c=>!q||c.code.toLowerCase().includes(q)).slice(0,30).map(c=>({value:c.code,detail:c.model||c.description||""}));
+   if(kind==="code") values=codes.filter(c=>String(c.code||"").toLowerCase().includes(q)).slice(0,30).map(c=>({value:c.code,detail:c.model||c.description||""}));
    else {const code=root.querySelector('[name="code"]')?.value.trim().toUpperCase()||"";values=codeLinks.filter(x=>x.code===code&&(!q||x.code_total.toLowerCase().includes(q))).slice(0,30).map(x=>({value:x.code_total,detail:""}));}
    box.innerHTML=values.length?values.map(x=>`<div class="suggestion" data-value="${esc(x.value)}">${esc(x.value)}${x.detail?` <small>${esc(x.detail)}</small>`:""}</div>`).join(""):`<div class="suggestion">Không tìm thấy gợi ý</div>`;
    box.classList.add("show");
@@ -945,7 +975,7 @@ async function importExcel(file){
  const input=$("excelFile");
  try{
   if(!window.XLSX) throw new Error("Không tải được thư viện đọc Excel. Hãy tải lại website rồi thử lại.");
-  const importAllowed=currentTab==="KHOACH"?can("KHOACH","add"):currentTab==="CODE"?(can("CODE","add")||can("CODE","edit")):(["REAR","FG","WD","RMA"].includes(currentTab)&&(can(currentTab,"in")||can(currentTab,"out")));
+  const importAllowed=currentTab==="KHOACH"?can("KHOACH","add"):currentTab==="CODE"?(can("CODE","add")||can("CODE","edit")):(["REAR","IQC","FG","WD","RMA"].includes(currentTab)&&(can(currentTab,"in")||can(currentTab,"out")));
   if(!importAllowed) throw new Error("Bạn không có quyền import Excel ở tab này.");
   const data=await file.arrayBuffer();
   const wb=XLSX.read(data,{type:"array",cellDates:true});
@@ -1050,9 +1080,15 @@ const ADMIN_EMAIL="tamtungtien95@gmail.com";
 const PERM_TABS=[ ["STOCK","TỒN"],["PLAN","PLAN"],["REAR","REAR"],["IQC","IQC"],["FG","THÀNH PHẨM"],["WD","WD"],["RMA","RMA"],["HISTORY","LỊCH SỬ"],["CODE","BOM"],["KHOACH","KẾ HOẠCH"] ];
 const PERM_ACTIONS=[["view","Xem"],["in","Nhập"],["out","Xuất"],["edit","Sửa"],["delete","Xóa"],["excel","Excel"],["add","Thêm"]];
 let isAdmin=false, myPermissions={}, accountCache=[], editingAccountId=null, editingAccountRow=null, editingAccountMode="edit";
-function can(tab,action){return isAdmin||myPermissions?.[tab]?.[action]===true;}
+function can(tab,action){
+ if(isAdmin)return true;
+ const p=myPermissions?.[tab];
+ if(!p||p.view!==true)return false;
+ return action==="view"||p[action]===true;
+}
 function permissionAllowed(tab,action){
  if(tab==="STOCK"||tab==="HISTORY") return ["view","excel"].includes(action);
+ if(tab==="PLAN") return ["view","edit","excel"].includes(action);
  if(tab==="CODE") return ["view","edit","delete","excel","add"].includes(action);
  if(tab==="KHOACH") return ["view","excel","add"].includes(action);
  return ["view","in","out","edit","delete","excel"].includes(action);
@@ -1072,13 +1108,29 @@ function readPermissionMatrix(){
  return out;
 }
 async function loadMyPermissions(){
- isAdmin=(session?.user?.email||'').toLowerCase()===ADMIN_EMAIL;
- $('accountsTab').classList.toggle('hidden',!isAdmin);
- if(isAdmin){myPermissions={};return;}
+ isAdmin=String(session?.user?.email||'').trim().toLowerCase()===ADMIN_EMAIL;
+ const navTabs=[...document.querySelectorAll('.tab[data-tab]')];
+ // Recalculate visibility from scratch on every login; never inherit a prior user's hidden tabs.
+ if(isAdmin){
+  myPermissions={};
+  navTabs.forEach(b=>b.classList.remove('hidden'));
+  return;
+ }
+ $('accountsTab').classList.add('hidden');
+ myPermissions={};
  const {data,error}=await db.from('employee_permissions').select('permissions').eq('user_id',session.user.id).maybeSingle();
- if(error){notify('Không tải được quyền: '+error.message,true);myPermissions={};return;}
- myPermissions=data?.permissions||{};
- document.querySelectorAll('.tab[data-tab]').forEach(b=>{const key=b.dataset.tab;if(key!=='ACCOUNTS')b.classList.toggle('hidden',!myPermissions?.[key]?.view);});
+ if(error){
+  navTabs.forEach(b=>{if(b.dataset.tab!=='ACCOUNTS')b.classList.add('hidden');});
+  notify('Không tải được quyền tài khoản: '+error.message,true);
+  return;
+ }
+ const raw=data?.permissions;
+ myPermissions=(raw&&typeof raw==='object'&&!Array.isArray(raw))?raw:{};
+ navTabs.forEach(b=>{
+  const key=b.dataset.tab;
+  if(key==='ACCOUNTS'){b.classList.add('hidden');return;}
+  b.classList.toggle('hidden',myPermissions?.[key]?.view!==true);
+ });
 }
 async function loadAccounts(){
  if(!isAdmin)return;
