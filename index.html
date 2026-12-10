@@ -312,16 +312,28 @@ async function init(){
    $("loginMsg").textContent="Chưa khởi tạo được Supabase. Kiểm tra config.js (SUPABASE_URL và SUPABASE_PUBLISHABLE_KEY hoặc SUPABASE_ANON_KEY) và kết nối mạng.";
    $("loginBtn").disabled=true;return;
   }
-  db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+  if(!db) db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
   if(!db||!db.auth)throw new Error("Không tạo được Supabase client. Kiểm tra URL và key trong config.js.");
-  db.auth.onAuthStateChange((_event,s)=>{void processAuthSession(s)});
-  const {data,error}=await db.auth.getSession();
-  if(error)throw error;
-  await processAuthSession(data.session);
  }catch(err){
   db=null;
   $("loginMsg").textContent="Lỗi khởi tạo Supabase: "+(err?.message||String(err));
   $("loginBtn").disabled=true;
+  return;
+ }
+ db.auth.onAuthStateChange((_event,s)=>{
+  void processAuthSession(s).catch(err=>{
+   console.error("Lỗi xử lý phiên đăng nhập:",err);
+   if($("app")&&!$("app").classList.contains("hidden"))
+    notify("Không tải được dữ liệu tài khoản: "+(err?.message||String(err)),true);
+  });
+ });
+ try{
+  const {data,error}=await db.auth.getSession();
+  if(error)throw error;
+  await processAuthSession(data.session);
+ }catch(err){
+  console.error("Lỗi tải phiên Supabase:",err);
+  $("loginMsg").textContent="Lỗi tải phiên đăng nhập: "+(err?.message||String(err));
  }
 }
 async function showApp(uid,generation){
@@ -1124,6 +1136,7 @@ function readPermissionMatrix(){
  return out;
 }
 async function loadMyPermissions(){
+ if(!db)throw new Error("Supabase chưa khởi tạo; hãy đăng xuất và đăng nhập lại.");
  isAdmin=String(session?.user?.email||'').trim().toLowerCase()===ADMIN_EMAIL;
  const navTabs=[...document.querySelectorAll('.tab[data-tab]')];
  // Recalculate visibility from scratch on every login; never inherit a prior user's hidden tabs.
