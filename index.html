@@ -474,7 +474,7 @@ function stockSummary(){
 }
 function areaStockSummary(tab){
  const area=tabInfo[tab]?.area;if(!area)return [];
- const grouped=new Map(),cm=codeMap(),mm=modelMap(),types=typeDisplayOptionsForArea(area);
+ const grouped=new Map(),cm=codeMap(),mm=modelMap(),types=tab==="REAR"?["OK","Đầu Chuyền"]:typeDisplayOptionsForArea(area);
  transactions.filter(t=>t.area===area&&types.includes(t.item_type)&&t.transfer_status!=="pending").forEach(t=>{
   if(!grouped.has(t.code))grouped.set(t.code,{model:mm.get(t.code)||"",code:t.code,description:cm.get(t.code)||"",byType:Object.fromEntries(types.map(x=>[x,0])),total:0});
   const row=grouped.get(t.code);row.byType[t.item_type]=(row.byType[t.item_type]||0)+signed(t);row.total+=signed(t);
@@ -567,16 +567,16 @@ function render(){
  }else if(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="GIAO_DICH"){
   headers=["Thông tin giao nhận"];data=[];$ ("footHint").textContent="Theo dõi các phiếu giao nhận đang chờ xác nhận tại khung bên dưới.";
  }else if(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="TON"){
-  const cols=typeDisplayOptionsForArea(tabInfo[currentTab].area);headers=["MODEL","Code","Des",...cols,"Tổng"];data=areaStockSummary(currentTab).filter(r=>(!q||r.model.toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q))&&(!typ||cols.includes(typ)));$("footHint").textContent="Tồn thực tế theo từng Code và loại.";
+  const cols=currentTab==="REAR"?["OK","Đầu Chuyền"]:typeDisplayOptionsForArea(tabInfo[currentTab].area);headers=["MODEL","Code","Des",...cols,"Tổng"];data=areaStockSummary(currentTab).filter(r=>(!q||r.model.toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q))&&(!typ||cols.includes(typ)));$("footHint").textContent="Tồn thực tế theo từng Code và loại.";
  }else if(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="LICH_SU"){
-  headers=["Ngày giờ","Khu vực","Code","Q'ty","SL xác nhận","Loại","Tình trạng","Remark","Người thực hiện","Người xác nhận"];data=transactions.filter(r=>r.area===tabInfo[currentTab].area&&(!q||r.code.toLowerCase().includes(q)||String(r.remark||"").toLowerCase().includes(q))&&(!typ||r.item_type===typ)).sort((a,b)=>String(b.trans_date||"").localeCompare(String(a.trans_date||"")));$("footHint").textContent="Lịch sử nhập/xuất và giao nhận của khu vực.";
+  headers=["Ngày giờ","Khu vực","Code","Q'ty","SL xác nhận","Loại","Tình trạng",currentTab==="REAR"?"Mục đích":"Remark","Người thực hiện","Người xác nhận"];data=transactions.filter(r=>r.area===tabInfo[currentTab].area&&(!q||r.code.toLowerCase().includes(q)||String(r.remark||"").toLowerCase().includes(q))&&(!typ||r.item_type===typ)).sort((a,b)=>String(b.trans_date||"").localeCompare(String(a.trans_date||"")));$("footHint").textContent="Lịch sử nhập/xuất và giao nhận của khu vực.";
  }else if(["REAR","IQC","FG","WD","RMA"].includes(currentTab)){
   const cols=typeDisplayOptionsForArea(tabInfo[currentTab].area);
   headers=["MODEL","Code","Des",...cols,"Tổng"];
   data=areaStockSummary(currentTab).filter(r=>(!q||r.model.toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q))&&(!typ||cols.includes(typ)));
   $("footHint").textContent="Đang hiển thị tồn thực tế theo từng Code và loại. Chi tiết nhập/xuất xem tại tab LỊCH SỬ.";
  }else{
-  headers=["Ngày giờ","Khu vực","Code","Code tổng","Des","Q'ty","SL xác nhận","Loại","Tình trạng","Remark","Người thực hiện","Người xác nhận","Vendor","Số Box"];
+  headers=["Ngày giờ","Khu vực","Code","Code tổng","Des","Q'ty","SL xác nhận","Loại","Tình trạng",area==="REAR"?"Mục đích":"Remark","Người thực hiện","Người xác nhận","Vendor","Số Box"];
   data=transactions.filter(r=>(!q||r.code.toLowerCase().includes(q)||String(r.remark||"").toLowerCase().includes(q)||String(codeMap().get(r.code)||"").toLowerCase().includes(q))&&(!area||r.area===area)&&(!typ||r.item_type===typ));
   const from=$("dateFrom").value,to=$("dateTo").value;
   data=data.filter(r=>(!from||r.trans_date>=from)&&(!to||r.trans_date<=to));
@@ -798,7 +798,7 @@ function openTx(row=null,restoreDraft=true){
  field("Q'ty","qty","number",row?.qty??(area==="IQC"?"":1),area!=="IQC")+
  field("Loại","item_type","text",row?.item_type||(area==="IQC"?"":typeOptionsForArea(area)[0]),area!=="IQC",area==="IQC"?["",...typeOptionsForArea(area)]:typeOptionsForArea(area))+
  field("Tình trạng","movement","text",row?.movement||(area==="IQC"?"":(typeof can==="function"&&!can(currentTab,"in")&&can(currentTab,"out")?"Xuất":"Nhập")),area!=="IQC",area==="IQC"?["","Nhập","Xuất"]:(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
- (area==="RMA"?"":(area==="REAR"?`<div class="field"><label>Remark (bắt buộc)</label><input name="remark" list="rearRemarkOptions" value="${esc(row?.remark||"")}" required placeholder="Chọn trong danh sách hoặc nhập nội dung khác"><datalist id="rearRemarkOptions">${REAR_REMARK_OPTIONS.map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>`:area==="IQC"?field("Mục Đích","remark","select",row?.remark||"",true,["Nhận MM ILSUNG","Xuất MM ILSUNG","RMA"]):field("Remark","remark","text",row?.remark||"",false)))+
+ (area==="RMA"?"":(area==="REAR"?`<div class="field"><label>Mục đích (bắt buộc)</label><input name="remark" list="rearRemarkOptions" value="${esc(row?.remark||"")}" required placeholder="Chọn trong danh sách hoặc nhập nội dung khác"><datalist id="rearRemarkOptions">${REAR_REMARK_OPTIONS.map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>`:area==="IQC"?field("Mục Đích","remark","select",row?.remark||"",true,["Nhận MM ILSUNG","Xuất MM ILSUNG","RMA"]):field("Remark","remark","text",row?.remark||"",false)))+
  (area==="RMA"?field("Vendor","vendor","text",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Mục Đích","remark","text",row?.remark||RMA_PURPOSE_OPTIONS[0],false,[...new Set([...RMA_PURPOSE_OPTIONS,...(row?.remark&&!RMA_PURPOSE_OPTIONS.includes(row.remark)?[row.remark]:[])])]):"")+
  (area==="WD"?field("Vendor","vendor","select",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Số Box","box_number","text",row?.box_number||"",false):"")+
  `<input type="hidden" name="area" value="${esc(area)}">`;
@@ -843,7 +843,7 @@ async function saveForm(e){
   if(totals.length){const {error:linkError}=await db.from("code_total_links").upsert(totals.map(code_total=>({code_total,code:target})),{onConflict:"code_total,code"});if(linkError){notify(linkError.message,true);return}}
   result={error:null};
  }else{
-  v.qty=n(v.qty);v.code=v.code.trim().toUpperCase();v.area=v.area;if(!Number.isFinite(v.qty)||v.qty<=0){notify("Q'ty phải là số lớn hơn 0.",true);return}if(v.area==="REAR"&&!String(v.remark||"").trim()){notify("Tab REAR bắt buộc nhập Remark trước khi nhập/xuất.",true);return}if(["REAR","IQC","WD","RMA"].includes(v.area))v.code_total="";
+  v.qty=n(v.qty);v.code=v.code.trim().toUpperCase();v.area=v.area;if(!Number.isFinite(v.qty)||v.qty<=0){notify("Q'ty phải là số lớn hơn 0.",true);return}if(v.area==="REAR"&&!String(v.remark||"").trim()){notify("Tab REAR bắt buộc nhập Mục đích trước khi nhập/xuất.",true);return}if(["REAR","IQC","WD","RMA"].includes(v.area))v.code_total="";
   const exists=codes.some(c=>c.code===v.code);
   if(!exists){notify("Code chưa có trong tab CODE. Hãy nhập danh mục Code trước.",true);return}
   if(v.movement==="Xuất"){
@@ -881,7 +881,7 @@ function templateRows(){
  const a=tabInfo[currentTab]?.area;
  if(!a)throw new Error("Tab này không hỗ trợ tải file mẫu Excel.");
  const noTotal=["REAR","IQC","WD","RMA"].includes(currentTab);
- let headers=noTotal?["Code","Q'ty","Loại","Tình trạng","Remark"]:["Code","Code tổng","Q'ty","Loại","Tình trạng","Remark"];
+ let headers=noTotal?["Code","Q'ty","Loại","Tình trạng",a==="REAR"?"Mục đích":"Remark"]:["Code","Code tổng","Q'ty","Loại","Tình trạng",a==="REAR"?"Mục đích":"Remark"];
  const defaultType=typeOptionsForArea(a)[0];
  let rows=noTotal?[["GH02-29024A",1,defaultType,"Nhập",a==="REAR"?"Nhận SEVT":"Ghi chú"]]:[["GH02-29024A","CT001",1,defaultType,"Nhập","Ghi chú"]];
  if(a==="RMA"){headers[4]="Mục Đích";headers.push("Vendor");rows=rows.map(r=>[...r.slice(0,4),RMA_PURPOSE_OPTIONS[0],RMA_VENDOR_OPTIONS[0]]);}
@@ -923,14 +923,14 @@ function exportExcel(){
  let data=[];
  if(currentTab==="STOCK"){const choice=prompt("Chọn khu vực xuất Excel:\n1 = Tất cả khu vực\n2 = REAR\n3 = TP\n4 = WD\n5 = RMA","1");if(choice===null)return;const pick={"1":"","2":"REAR","3":"TP","4":"WD","5":"RMA"};if(!(choice in pick)){notify("Lựa chọn không hợp lệ.",true);return;}const selected=pick[choice];data=stockSummary().filter(r=>!selected||r[selected==="TP"?"FG":selected]!==0).map(r=>{const base={MODEL:r.model,Code:r.code,Des:r.description};if(!selected)return {...base,REAR:r.REAR,TP:r.FG,WD:r.WD,RMA:r.RMA,"Tổng tồn":r.total};const value=r[selected==="TP"?"FG":selected];return {...base,[selected]:value,"Tổng tồn":value};});}
  else if(currentTab==="IQC"&&iqcSubTab==="TON")data=areaStockSummary("IQC").map(r=>({Model:r.model,Code:r.code,Des:r.description,Tồn:r.total}));
- else if(["REAR","FG","WD","RMA"].includes(currentTab))data=areaStockSummary(currentTab).map(r=>{const row={MODEL:r.model,Code:r.code,Des:r.description};typeDisplayOptionsForArea(tabInfo[currentTab].area).forEach(t=>row[t]=r.byType[t]||0);row["Tổng"]=r.total;return row;});
+ else if(["REAR","FG","WD","RMA"].includes(currentTab))data=areaStockSummary(currentTab).map(r=>{const row={MODEL:r.model,Code:r.code,Des:r.description};(currentTab==="REAR"?["OK","Đầu Chuyền"]:typeDisplayOptionsForArea(tabInfo[currentTab].area)).forEach(t=>row[t]=r.byType[t]||0);row["Tổng"]=r.total;return row;});
  else if(currentTab==="PLAN")data=buildPlanDisplayRows().map(r=>({"Plan date":planDateOf(r.plan),"Master date":r.plan.master||"","Số PO":r.plan.po_number||"","Mã Kit":r.plan.kit_code||"","Model Code":r.plan.model_code||"",Rear:r.rear,"Q'ty":r.qty,L1:r.l1,L2:r.l2,L3:r.l3,Nợ:r.l1+r.l2+r.l3-r.qty,"Thị trường":r.plan.market||"","Loại PO":r.plan.po_type||"","Ghi chú Planner":r.plan.planner_note||""}));
  else if(currentTab==="KHOACH")data=productionPlans.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim())).map(r=>({"Plan Date":planDateOf(r),"Mã Kit":r.kit_code||"","Số PO":r.po_number||"","Loại PO":r.po_type||"",Model:r.model||"","Model Code":r.model_code||"","Plan Q'ty":r.plan_qty,"Ghi chú Planner":r.planner_note||""}));
  else if(currentTab==="CODE")data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(code_total=>({"Code tổng":code_total,Code:r.code,Des:r.description,MODEL:r.model||""}))});
  else data=transactions.filter(r=>currentTab==="HISTORY"||r.area===tabInfo[currentTab].area).map(r=>({
   "Ngày giờ":formatDateTime(r.created_at||r.trans_date),Khu_vực:r.area,Code:r.code,
   ...(currentTab!=="HISTORY"&&["REAR","IQC","WD","RMA"].includes(currentTab)?{}:{"Code tổng":r.code_total||""}),
-  "Q'ty":r.qty,Loại:r.item_type,Tình_trạng:r.movement,...(r.area==="RMA"?{"Mục Đích":r.remark||""}:{Remark:r.remark||""}),
+  "Q'ty":r.qty,Loại:r.item_type,Tình_trạng:r.movement,...(["RMA","REAR"].includes(r.area)?{"Mục đích":r.remark||""}:{Remark:r.remark||""}),
   ...(r.area==="RMA"||r.area==="WD"?{Vendor:r.vendor||""}:{}),
   ...(r.area==="WD"?{"Số Box":r.box_number||""}:{})
  }));
@@ -1058,7 +1058,7 @@ async function importExcel(file){
    const qty=parseExcelQty(excelValue(r,["Q'ty","Qty","Quantity","So luong"]));
    const item_type=String(excelValue(r,["Loại","Type","item_type"])||typeOptionsForArea(area)[0]).trim().toUpperCase();
    const movement=normalizeMovement(excelValue(r,["Tình trạng","Tình_trạng","Movement","movement"])||"Nhập");
-   const remark=String(excelValue(r,area==="RMA"?["Mục Đích","Muc Dich","Remark","Ghi chú","Note"]:["Remark","Ghi chú","Note"])||"").trim();
+   const remark=String(excelValue(r,["Mục đích","Mục Đích","Muc Dich","Remark","Ghi chú","Note"])||"").trim();
    const vendor=String(excelValue(r,["Vendor","Nhà cung cấp"])||"").trim();
    const box_number=String(excelValue(r,["Số Box","So Box","Box","Box Number"])||"").trim();
    const code_total=String(excelValue(r,["Code tổng","Code Tong","code_total"])||"").trim().toUpperCase();
@@ -1066,7 +1066,7 @@ async function importExcel(file){
    if(!Number.isFinite(qty)||qty<=0){errors.push("Dòng "+rowNo+": Q'ty phải là số lớn hơn 0.");return;}
    if(!typeOptionsForArea(area).includes(item_type)){errors.push("Dòng "+rowNo+": Loại "+item_type+" không hợp lệ. Chỉ nhận "+typeOptionsForArea(area).join("/ ")+".");return;}
    if(!movement){errors.push("Dòng "+rowNo+": Tình trạng phải là Nhập hoặc Xuất.");return;}
-   if(area==="REAR"&&!remark.trim()){errors.push("Dòng "+rowNo+": REAR bắt buộc có Remark.");return;}
+   if(area==="REAR"&&!remark.trim()){errors.push("Dòng "+rowNo+": REAR bắt buộc có Mục đích.");return;}
    if(area==="RMA"&&vendor&&!RMA_VENDOR_OPTIONS.includes(vendor)){errors.push("Dòng "+rowNo+": Vendor RMA không hợp lệ: "+vendor+".");return;}
    if(area==="RMA"&&remark&&!RMA_PURPOSE_OPTIONS.includes(remark)){errors.push("Dòng "+rowNo+": Mục Đích RMA không hợp lệ: "+remark+".");return;}
    const requiredAction=movement==="Nhập"?"in":"out";
