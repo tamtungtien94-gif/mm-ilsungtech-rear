@@ -290,6 +290,10 @@ function fmt(v){return n(v).toLocaleString("en-US",{maximumFractionDigits:3})}
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function today(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`}
 function signed(t){const qty=(t.movement==="Nhập"&&t.transfer_ref&&t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?n(t.confirmed_qty):n(t.qty);return t.movement==="Nhập"?qty:-n(t.qty)}
+// Tồn khả dụng theo đúng khu vực và loại hàng; phiếu đang chờ xác nhận không được tính.
+function availableStock(area,code,itemType,excludeId=null){
+ return transactions.filter(t=>t.area===area&&String(t.code||"").toUpperCase()===String(code||"").toUpperCase()&&t.item_type===itemType&&t.id!==excludeId&&(t.transfer_status!=="pending"||t.movement==="Xuất")).reduce((sum,t)=>sum+signed(t),0);
+}
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
 function modelMap(){return new Map(codes.map(c=>[c.code,c.model||""]))}
 let activeAppUserId=null,appLoadPromise=null,appGeneration=0;
@@ -554,22 +558,10 @@ function render(){
   data=areaStockSummary("IQC").filter(r=>(!q||String(r.model||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)));
   $("footHint").textContent="Tồn thực tế IQC; chỉ tính giao dịch đã xác nhận và các giao dịch nhập/xuất đã hoàn tất.";
  }else if(currentTab==="IQC"&&iqcSubTab==="LICH_SU"){
-  headers=["Ngày giờ","Mã giao dịch","Hướng giao nhận","Code","Loại","SL giao","SL nhận","Người xác nhận","Thời gian xác nhận"];
-  const transferGroups=new Map();
-  transactions.filter(r=>r.transfer_ref).forEach(r=>{
-   const key=String(r.transfer_ref);
-   if(!transferGroups.has(key))transferGroups.set(key,[]);
-   transferGroups.get(key).push(r);
-  });
-  data=[...transferGroups.values()].filter(group=>{
-   const related=group.some(r=>["IQC","REAR","RMA"].includes(String(r.area||"").toUpperCase()));
-   const completed=group.length>=2&&group.every(r=>String(r.transfer_status||"").toLowerCase()==="confirmed")&&group.some(r=>r.confirmed_at);
-   const row=group.find(r=>String(r.area||"").toUpperCase()==="IQC")||group.find(r=>String(r.area||"").toUpperCase()==="REAR")||group[0];
-   return related&&completed&&(!q||String(row.code||"").toLowerCase().includes(q));
-  }).map(group=>{
-   return group.find(r=>String(r.area||"").toUpperCase()==="IQC")||group.find(r=>String(r.area||"").toUpperCase()==="REAR")||group[0];
-  }).sort((a,b)=>String(b.confirmed_at||b.trans_date||"").localeCompare(String(a.confirmed_at||a.trans_date||"")));
-  $("footHint").textContent="Chỉ hiển thị giao dịch đã hoàn tất xác nhận. Lịch sử gồm số lượng giao, số lượng nhận, người xác nhận và thời gian xác nhận.";
+  headers=["Ngày giờ","Code","Tình trạng","Q'ty","Loại","Remark","Trạng thái","SL xác nhận","Người xác nhận","Thời gian xác nhận"];
+  // Lịch sử IQC đọc trực tiếp các dòng thuộc IQC, không phụ thuộc có transfer_ref hay đã xác nhận đủ cả cặp hay chưa.
+  data=transactions.filter(r=>r.area==="IQC"&&(!q||String(r.code||"").toLowerCase().includes(q)||String(r.remark||"").toLowerCase().includes(q))&&(!typ||r.item_type===typ)).sort((a,b)=>String(b.created_at||b.trans_date||"").localeCompare(String(a.created_at||a.trans_date||"")));
+  $("footHint").textContent="Hiển thị toàn bộ lịch sử Nhập/Xuất của khu vực IQC, bao gồm phiếu chuyển kho đang chờ và đã xác nhận.";
  }else if(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="XUAT"){
   headers=["Thông tin"];data=[];$ ("footHint").textContent="Tạo giao dịch nhập/xuất tại biểu mẫu phía trên.";
  }else if(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="GIAO_DICH"){
@@ -611,10 +603,9 @@ function render(){
    return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td><b>${esc(transferDirectionCode(r))}</b></td><td>${incoming(r)}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td><span class="badge ${r.transfer_status==="pending"?"out":"in"}">${statusText}</span></td><td>${action}</td></tr>`;
   }
   if(currentTab==="IQC"&&iqcSubTab==="LICH_SU"){
-   const direction=r.area==="RMA"?"IQC → RMA":(r.area==="IQC"&&String(r.movement||"").toLowerCase()==="nhập"?"REAR → IQC":(r.area==="IQC"&&String(r.remark||"")==="RMA"?"IQC → RMA":"IQC → REAR"));
    const confirmer=r.confirmed_by_name||employeeNameMap.get(r.confirmed_by)||"—";
-   const receivedQty=(r.confirmed_qty!==null&&r.confirmed_qty!==undefined)?r.confirmed_qty:r.qty;
-   return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td><b>${esc(transferDirectionCode(r))}</b></td><td>${direction}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.item_type||"")}</td><td class="num">${fmt(r.qty)}</td><td class="num">${fmt(receivedQty)}</td><td>${esc(confirmer)}</td><td>${esc(r.confirmed_at?formatDateTime(r.confirmed_at):"")}</td></tr>`;
+   const status=r.transfer_status==="pending"?"Chờ xác nhận":(r.transfer_status?"Đã xác nhận":"Giao dịch thường");
+   return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td><b>${esc(r.code)}</b></td><td><span class="badge ${r.movement==="Nhập"?"in":"out"}">${esc(r.movement||"")}</span></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.item_type||"")}</td><td>${esc(r.remark||"")}</td><td>${status}</td><td class="num">${r.confirmed_qty==null?"—":fmt(r.confirmed_qty)}</td><td>${esc(confirmer)}</td><td>${esc(r.confirmed_at?formatDateTime(r.confirmed_at):"")}</td></tr>`;
   }
   if(currentTab==="IQC"&&iqcSubTab==="TON")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td>${esc(r.description||"")}</td><td class="num"><b>${fmt(r.total)}</b></td></tr>`;
   if(currentTab==="PLAN"){
@@ -855,18 +846,10 @@ async function saveForm(e){
   v.qty=n(v.qty);v.code=v.code.trim().toUpperCase();v.area=v.area;if(!Number.isFinite(v.qty)||v.qty<=0){notify("Q'ty phải là số lớn hơn 0.",true);return}if(v.area==="REAR"&&!String(v.remark||"").trim()){notify("Tab REAR bắt buộc nhập Remark trước khi nhập/xuất.",true);return}if(["REAR","IQC","WD","RMA"].includes(v.area))v.code_total="";
   const exists=codes.some(c=>c.code===v.code);
   if(!exists){notify("Code chưa có trong tab CODE. Hãy nhập danh mục Code trước.",true);return}
-  if(v.area==="IQC"&&v.movement==="Xuất"){
-   const available=transactions.filter(t=>t.area==="IQC"&&t.code===v.code&&t.id!==editId&&t.transfer_status!=="pending").reduce((sum,t)=>sum+signed(t),0);
-   if(available<=0){notify(`Không có tồn IQC cho Code ${v.code}.`,true);return;}
-   if(v.qty>available){notify(`Không đủ tồn IQC. Hiện còn ${fmt(available)}, bạn đang xuất ${fmt(v.qty)}.`,true);return;}
-  }
-  if(v.area==="THÀNH PHẨM"&&v.movement==="Xuất"){
-   const available=transactions
-    .filter(t=>t.area==="THÀNH PHẨM"&&t.code===v.code&&t.item_type===v.item_type&&t.id!==editId)
-    .reduce((sum,t)=>sum+(t.movement==="Nhập"?n(t.qty):-n(t.qty)),0);
-   if(v.qty<=0){notify("Q'ty phải lớn hơn 0.",true);return}
-   if(available<=0){notify(`Không có tồn loại ${v.item_type} cho Code ${v.code}. Chọn đúng loại đang có tồn.`,true);return}
-   if(v.qty>available){notify(`Không đủ tồn loại ${v.item_type}. Hiện còn ${fmt(available)}, bạn đang xuất ${fmt(v.qty)}.`,true);return}
+  if(v.movement==="Xuất"){
+   const available=availableStock(v.area,v.code,v.item_type,editId);
+   if(available<=0){notify(`Không thể xuất Code ${v.code}: khu vực ${v.area}, loại ${v.item_type} hiện không có tồn khả dụng.`,true);return;}
+   if(v.qty>available){notify(`Không đủ tồn để xuất Code ${v.code} tại ${v.area}, loại ${v.item_type}. Hiện còn ${fmt(available)}, bạn đang xuất ${fmt(v.qty)}.`,true);return;}
   }
   if(editId){
    result=await db.from("stock_transactions").update(v).eq("id",editId).select("*");
@@ -1095,6 +1078,20 @@ async function importExcel(file){
    throw new Error("File Excel có "+errors.length+" lỗi. Chưa lưu dòng nào.\n"+shown.join("\n")+(errors.length>shown.length?"\n... và "+(errors.length-shown.length)+" lỗi khác.":""));
   }
   if(!batch.length) throw new Error("Không tìm thấy dòng giao dịch hợp lệ trong file.");
+  // Validate mọi dòng Xuất trong Excel theo tồn đầu kỳ và các dòng trước đó trong cùng file.
+  const running=new Map();
+  for(const row of batch){
+   const key=[row.area,row.code,row.item_type].join("\u001f");
+   if(!running.has(key))running.set(key,availableStock(row.area,row.code,row.item_type));
+   const current=running.get(key);
+   if(row.movement==="Xuất"){
+    if(current<=0)throw new Error(`Excel dòng giao dịch Code ${row.code}: không có tồn tại ${row.area}, loại ${row.item_type}; không lưu file.`);
+    if(row.qty>current)throw new Error(`Excel Code ${row.code}: tồn ${row.area}/${row.item_type} chỉ còn ${fmt(current)}, không thể xuất ${fmt(row.qty)}; không lưu file.`);
+    running.set(key,current-row.qty);
+   }else{
+    running.set(key,current+row.qty);
+   }
+  }
   const {error}=await db.from("stock_transactions").insert(batch);
   if(error) throw new Error("Supabase không lưu được giao dịch: "+error.message);
   notify("Đã import thành công "+batch.length+" giao dịch "+area+".");
