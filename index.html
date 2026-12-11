@@ -268,10 +268,12 @@ function mergeTransactionRows(rows){
  rebuildTransferIndex();render();
 }
 async function insertTransferPair(rows){
- const {data,error}=await db.from("stock_transactions").insert(rows).select("*");
+ // Do not request RETURNING rows for cross-area transfers. INSERT permission
+ // may allow both rows while SELECT RLS intentionally exposes only one area.
+ // A .select("*") here asks PostgREST to return both areas and can fail RLS.
+ const {error}=await db.from("stock_transactions").insert(rows);
  if(error)throw error;
- mergeTransactionRows(data||rows);
- return data||rows;
+ return [];
 }
 async function reloadTransferRef(ref){
  const {data,error}=await db.from("stock_transactions").select("*").eq("transfer_ref",ref);
@@ -884,7 +886,7 @@ async function saveForm(e){
    const rmaRow={...v,area:"RMA",movement:"Nhập",remark:"Nhận từ IQC",created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
    try{savedTransferRows=await insertTransferPair([iqcRow,rmaRow]);result={error:null};}catch(err){result={error:err};}
   }else{
-   v.created_by=session.user.id;v.created_by_name=actorDisplayName;result=await db.from("stock_transactions").insert(v).select("*");
+   v.created_by=session.user.id;v.created_by_name=actorDisplayName;result=await db.from("stock_transactions").insert(v);
   }
  }
  if(result.error){notify(result.error.message,true);return}
