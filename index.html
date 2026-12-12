@@ -295,7 +295,7 @@ function signed(t){const qty=(t.movement==="Nhập"&&t.transfer_ref&&t.confirmed
 // Các loại OK/Đầu Chuyền/NG vẫn được lưu trên từng phiếu giao dịch để bàn giao nhóm.
 // Các khu vực khác tiếp tục kiểm tra tồn theo đúng Loại.
 function availableStock(area,code,itemType,excludeId=null){
- return transactions.filter(t=>t.area===area&&String(t.code||"").toUpperCase()===String(code||"").toUpperCase()&&(area==="IQC"||t.item_type===itemType)&&t.id!==excludeId&&t.transfer_status!=="pending").reduce((sum,t)=>sum+signed(t),0);
+ return transactions.filter(t=>t.area===area&&String(t.code||"").toUpperCase()===String(code||"").toUpperCase()&&(area==="IQC"||t.item_type===itemType)&&t.id!==excludeId&&(t.transfer_status!=="pending"||t.movement==="Xuất")).reduce((sum,t)=>sum+signed(t),0);
 }
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
 function modelMap(){return new Map(codes.map(c=>[c.code,c.model||""]))}
@@ -662,21 +662,23 @@ function renderHandoverPanel(){
   const senderArea=sender?.area||((normMovement(t.movement)==="xuất")?t.area:peer?.area)||"";
   const receiverArea=receiverRow?.area||((normMovement(t.movement)==="nhập")?t.area:peer?.area)||"";
   const direction=`${senderArea} → ${receiverArea}`;
-  // Trạng thái chờ/đã xác nhận phải lấy từ dòng NHẬP của nhóm nhận,
-  // không lấy từ dòng XUẤT REAR. Tránh phiếu chưa CF bị đưa nhầm xuống lịch sử đã xác nhận.
-  const isReceiverForCurrentArea=!!receiverArea&&normArea(receiverArea)===normArea(area);
-  const receiverStatus=String(receiverRow?.transfer_status||"").trim().toLowerCase();
-  const pending=!!receiverRow&&(receiverStatus==="pending"||(receiverStatus!=="confirmed"&&!receiverRow.confirmed_at));
-  const confirmedBy=receiverRow?.confirmed_by_name||receiverRow?.confirmed_by||"";
-  const confirmedAt=receiverRow?.confirmed_at||"";
-  const confirmedQty=receiverRow?.confirmed_qty;
+  // Determine the receiving group from the transfer direction as well as the row movement.
+  // This keeps REAR actionable even if legacy rows have inconsistent movement metadata.
+  const isIncomingByDirection=normArea(receiverArea)===normArea(area);
+  const isIncomingByMovement=normArea(t.area)===normArea(area)&&normMovement(t.movement)==="nhập";
+  const receiver=!!receiverArea&&(isIncomingByDirection||isIncomingByMovement);
+  // A transfer is considered complete only when both linked records are no longer pending.
+  const pending=receiver && String(t.transfer_status||"").trim().toLowerCase()==="pending";
+  const confirmedBy=t.confirmed_by_name||peer?.confirmed_by_name||"";
+  const confirmedAt=t.confirmed_at||peer?.confirmed_at||"";
+  const confirmedQty=(t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?t.confirmed_qty:peer?.confirmed_qty;
   let action="—";
-  if(isReceiverForCurrentArea&&pending){
-   if(normArea(area)==="REAR")action=`<button type="button" data-confirm-rear="${esc(receiverRow.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>CF nhận</button>`;
-   else if(normArea(area)==="RMA")action=`<button type="button" data-confirm-rma="${esc(receiverRow.id)}" ${can("RMA","edit")?"":"disabled title=\"Cần quyền RMA → Sửa\""}>CF nhận</button>`;
-   else if(normArea(area)==="IQC")action=`<button type="button" data-confirm-iqc="${esc(receiverRow.id)}" ${can("IQC","edit")?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`;
+  if(receiver&&pending&&(normArea(area)===normArea(receiverArea)||isIncomingByMovement)){
+   if(normArea(area)==="REAR")action=`<button type="button" data-confirm-rear="${esc(t.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>CF nhận</button>`;
+   else if(normArea(area)==="RMA")action=`<button type="button" data-confirm-rma="${esc(t.id)}" ${can("RMA","edit")?"":"disabled title=\"Cần quyền RMA → Sửa\""}>CF nhận</button>`;
+   else if(normArea(area)==="IQC")action=`<button type="button" data-confirm-iqc="${esc(t.id)}" ${can("IQC","edit")?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`;
   }
-  return {id:receiverRow?.id||t.id,date:sender?.created_at||sender?.trans_date||t.created_at||t.trans_date,confirmedAt,code:t.code,qty:sender?.qty??t.qty,confirmedQty,direction,pending,receiver:isReceiverForCurrentArea,action,confirmedBy};
+  return {id:t.id,date:t.created_at||t.trans_date,confirmedAt,code:t.code,qty:t.qty,confirmedQty,direction,pending,receiver,action,confirmedBy};
  }).filter(r=>r&&r.direction.includes(" → ")&&r.direction.split(" → ").every(Boolean));
  const pendingRows=rows.filter(r=>r.pending).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
  const confirmedRows=rows.filter(r=>!r.pending).sort((a,b)=>String(b.confirmedAt||b.date||"").localeCompare(String(a.confirmedAt||a.date||"")));
@@ -718,15 +720,9 @@ async function confirmIqcReceipt(id){
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại IQC (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận IQC nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng giao; tồn IQC cộng theo số lượng thực nhận."))return;
- const confirmedAt=new Date().toISOString();
- const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:confirmedAt,confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("id",row.id).eq("area","IQC").eq("transfer_status","pending").select("*");
+ const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("id",row.id).eq("area","IQC").eq("transfer_status","pending").select("*");
  if(error){notify("Không xác nhận được giao nhận IQC: "+error.message,true);return;}
- if(!data||data.length===0){notify("Không cập nhật được phiếu nhận IQC. Hãy tải lại dữ liệu và kiểm tra quyền Sửa của IQC.",true);await reloadTransactions();return;}
- // Chỉ khi IQC xác nhận mới ghi nhận xuất ở REAR. Đồng bộ trạng thái cả hai dòng để phiếu chờ biến mất và tồn hai bên cập nhật cùng lúc.
- const {data:senderData,error:senderError}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_at:confirmedAt,confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("transfer_ref",row.transfer_ref).eq("area","REAR").eq("movement","Xuất").eq("transfer_status","pending").select("*");
- if(senderError){notify("IQC đã xác nhận nhưng chưa đồng bộ được phiếu xuất REAR: "+senderError.message+". Vui lòng tải lại và kiểm tra phiếu giao nhận.",true);await reloadTransactions();return;}
- notify("IQC đã xác nhận nhận hàng. Phiếu xuất REAR và phiếu nhập IQC đã được xác nhận; tồn kho được cập nhật.");
- mergeTransactionRows([...data,...(senderData||[])]);
+ notify("IQC đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");if(!data||data.length===0){notify("Không cập nhật được phiếu nhận. Hãy tải lại dữ liệu và kiểm tra quyền Sửa của khu vực nhận.",true);await reloadTransactions();return;}mergeTransactionRows(data);
 }
 function updateStats(){
  const s=stockSummary();
@@ -735,8 +731,7 @@ function updateStats(){
  $("sOut").textContent=fmt(transactions.filter(x=>x.movement==="Xuất").reduce((a,x)=>a+n(x.qty),0));
 }
 function field(label,name,type="text",value="",required=true,opts=null){
- const blankable=["item_type","movement"].includes(name);
- let control=opts?`<select name="${name}" ${required?"required":""}>${blankable?`<option value="" ${value===""?"selected":""}>-- Chọn --</option>`:""}${opts.map(o=>`<option value="${esc(o)}" ${o===value?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input name="${name}" type="${type}" value="${esc(value)}" ${required?"required":""} ${type==="number"?'min="0" step="0.001"':""}>`;
+ let control=opts?`<select name="${name}" ${required?"required":""}>${opts.map(o=>`<option ${o===value?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input name="${name}" type="${type}" value="${esc(value)}" ${required?"required":""} ${type==="number"?'min="0" step="0.001"':""}>`;
  return `<div class="field"><label>${label}</label>${control}</div>`;
 }
 function openCode(row=null){
@@ -778,11 +773,7 @@ function saveTxDraft(){
  if(!area||!session?.user)return;
  const values={};
  new FormData(form).forEach((value,key)=>{values[key]=String(value??"")});
- // Jangan simpan bản nháp chỉ vì select đang tự chọn giá trị đầu tiên (ví dụ "Nhận MM ILSUNG").
- // Chỉ giữ bản nháp khi người dùng đã nhập Code hoặc Q'ty thực tế.
- const codeValue=String(values.code||"").trim();
- const qtyValue=String(values.qty||"").trim();
- const hasContent=codeValue!=="" || qtyValue!=="";
+ const hasContent=Object.entries(values).some(([k,v])=>!['area','trans_date','qty','item_type','movement'].includes(k)&&v.trim()!=="");
  const key=txDraftKey(area);
  if(!hasContent){localStorage.removeItem(key);return;}
  try{localStorage.setItem(key,JSON.stringify({version:1,area,userId:session.user.id,savedAt:new Date().toISOString(),values}));}
@@ -792,10 +783,6 @@ function clearTxDraft(area){try{localStorage.removeItem(txDraftKey(area));}catch
 function applyTxDraft(area){
  const draft=readTxDraft(area);
  if(!draft||draft.userId!==session?.user?.id||draft.area!==area||!draft.values)return false;
- // Bỏ bản nháp rỗng/cũ chỉ chứa giá trị mặc định của các danh sách chọn.
- if(!String(draft.values.code||"").trim() && !String(draft.values.qty||"").trim()){
-  clearTxDraft(area);return false;
- }
  const form=$("inlineForm");
  Object.entries(draft.values).forEach(([name,value])=>{
   const input=form.querySelector(`[name="${CSS.escape(name)}"]`);
@@ -815,10 +802,10 @@ function openTx(row=null,restoreDraft=true){
  $("inlineFields").innerHTML=field("Ngày","trans_date","date",row?.trans_date||today(),true)+
  autocompleteField("Code","code",row?.code||"","code")+
  (showTotal?autocompleteField("Code tổng","code_total",row?.code_total||"","total"):"")+
- field("Q'ty","qty","number",row?.qty??"",true)+
- field("Loại","item_type","text",row?.item_type||"",true,typeOptionsForArea(area))+
- field("Tình trạng","movement","text",row?.movement||"",true,(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
- (area==="RMA"?"":(area==="REAR"?`<div class="field"><label>Mục đích (bắt buộc)</label><input name="remark" list="rearRemarkOptions" value="${esc(row?.remark||"")}" required placeholder="Chọn trong danh sách hoặc nhập nội dung khác"><datalist id="rearRemarkOptions">${REAR_REMARK_OPTIONS.map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>`:area==="IQC"?field("Mục Đích","remark","select",row?.remark||"",true,["Nhận MM ILSUNG","Xuất MM ILSUNG","RMA"]):field("Remark","remark","text",row?.remark||"",false)))+
+ field("Q'ty","qty","number",row?.qty??(area==="IQC"?"":1),area!=="IQC")+
+ field("Loại","item_type","text",row?.item_type||(area==="IQC"?"":typeOptionsForArea(area)[0]),area!=="IQC",area==="IQC"?["",...typeOptionsForArea(area),...(row?.item_type&&!typeOptionsForArea(area).includes(row.item_type)?[row.item_type]:[])]:typeOptionsForArea(area))+
+ field("Tình trạng","movement","text",row?.movement||(area==="IQC"?"":(typeof can==="function"&&!can(currentTab,"in")&&can(currentTab,"out")?"Xuất":"Nhập")),area!=="IQC",area==="IQC"?["","Nhập","Xuất"]:(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
+ (area==="RMA"?"":(area==="REAR"?`<div class="field"><label>Mục đích (bắt buộc)</label><input name="remark" list="rearRemarkOptions" value="${esc(row?.remark||"")}" required placeholder="Chọn trong danh sách hoặc nhập nội dung khác"><datalist id="rearRemarkOptions">${REAR_REMARK_OPTIONS.map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>`:area==="IQC"?field("Mục Đích","remark","select",row?.remark||"",true,["","Nhận MM ILSUNG","Xuất MM ILSUNG","RMA"]):field("Remark","remark","text",row?.remark||"",false)))+
  (area==="RMA"?field("Vendor","vendor","text",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Mục Đích","remark","text",row?.remark||RMA_PURPOSE_OPTIONS[0],false,[...new Set([...RMA_PURPOSE_OPTIONS,...(row?.remark&&!RMA_PURPOSE_OPTIONS.includes(row.remark)?[row.remark]:[])])]):"")+
  (area==="WD"?field("Vendor","vendor","select",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Số Box","box_number","text",row?.box_number||"",false):"")+
  `<input type="hidden" name="area" value="${esc(area)}">`;
@@ -837,13 +824,9 @@ function resetTxFormAfterSave(area,savedDate){
     const blank=document.createElement("option");blank.value="";blank.textContent="-- Chọn --";el.insertBefore(blank,el.firstChild);
    }
    el.value="";
-  }else{
-   el.value="";
-   el.removeAttribute("value");
-  }
+  }else el.value="";
  });
  bindAutocomplete($("inlineFields"));
- clearTxDraft(area);
 }
 function closeModal(){$("modal").classList.remove("open");editId=null}
 async function deleteCode(code){
@@ -912,7 +895,7 @@ async function saveForm(e){
   }
  }
  if(result.error){notify(result.error.message,true);return}
- if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area,savedDate=v.trans_date;clearTxDraft(savedArea);editId=null;resetTxFormAfterSave(savedArea,savedDate);}notify("Đã lưu dữ liệu. Đã xóa các ô giao dịch và giữ lại Ngày.");if(savedTransferRef){if(!savedTransferRows?.length)await reloadTransferRef(savedTransferRef);}else if(result?.data?.length){mergeTransactionRows(result.data);}else{await reloadTransactions();}
+ if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area,savedDate=v.trans_date;clearTxDraft(savedArea);editId=null;resetTxFormAfterSave(savedArea,savedDate);}notify("Đã lưu dữ liệu. Biểu mẫu đã được làm trống, giữ lại Ngày.");if(savedTransferRef){if(!savedTransferRows?.length)await reloadTransferRef(savedTransferRef);}else if(result?.data?.length){mergeTransactionRows(result.data);}else{await reloadTransactions();}
 };
 function templateRows(){
  if(currentTab==="KHOACH")return {name:"Mau_KE_HOACH",headers:["Line ấn định","Plan date","Line GMES","Model","Master date","Model Code","Số PO","Plan Q'ty","Thị trường","Plan Start","Time hoàn thành PO","Time input muộn nhất","Ghi chú Planner","Mã Kit","Loại PO"],rows:[["LINE-A","2026-12-09","LINE-A","S958","2026-12-09","CT001","PO001",100,"Domestic","08:00","20:00","19:00","Ghi chú kế hoạch","KIT001","MP"]]};
