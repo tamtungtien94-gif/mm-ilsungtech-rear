@@ -557,6 +557,8 @@ function refreshPlanDateFilter(){
  el.value=selectedPlanDate;
 }
 function planAllocationKey(plan,rear){return [planDateOf(plan),String(plan.master||plan.master_date||""),String(plan.po_number||""),String(plan.kit_code||""),String(plan.model_code||"").toUpperCase(),String(rear||"").toUpperCase()].join("\u001f");}
+function bomModelCodeExists(modelCode){const key=String(modelCode||"").trim().toUpperCase();return !!key&&codeLinks.some(link=>String(link.code_total||"").trim().toUpperCase()===key);}
+function bomMaterialCodeExists(code){const key=String(code||"").trim().toUpperCase();return !!key&&codes.some(item=>String(item.code||"").trim().toUpperCase()===key);}
 function buildPlanDisplayRows(){const rearModelMap=modelMap(),rows=[];plansForSelectedDate().forEach(plan=>{const mc=String(plan.model_code||"").trim().toUpperCase();if(!mc)return;const rearCodes=[...new Set(codeLinks.filter(x=>String(x.code_total||"").trim().toUpperCase()===mc).map(x=>String(x.code||"").trim()).filter(Boolean))];rearCodes.forEach(rear=>{const key=planAllocationKey(plan,rear),a=planAllocations.find(x=>planAllocationKey(x,x.rear_code)===key)||{};rows.push({plan,rear,rearModel:rearModelMap.get(rear)||plan.model||"",qty:n(plan.plan_qty),l1:n(a.l1),l2:n(a.l2),l3:n(a.l3)});});});return rows;}
 async function savePlanAllocation(index,visibleRows){
  if(!can("PLAN","edit")){notify("Bạn chưa được cấp quyền PLAN → Sửa.",true);return;}
@@ -564,7 +566,10 @@ async function savePlanAllocation(index,visibleRows){
  const read=(selector)=>{const el=document.querySelector(`[${selector}="${index}"]`),v=Number(el?.value??0);return Number.isFinite(v)&&v>=0?v:NaN;};
  const l1=read("data-plan-l1"),l2=read("data-plan-l2"),l3=read("data-plan-l3");
  if([l1,l2,l3].some(v=>!Number.isFinite(v))){notify("L1, L2, L3 phải là số không âm.",true);return;}
- const p=row.plan,payload={plan_date:planDateOf(p),master_date:String(p.master||""),po_number:String(p.po_number||""),kit_code:String(p.kit_code||""),model_code:String(p.model_code||"").toUpperCase(),rear_code:row.rear,qty:row.qty,l1,l2,l3,market:String(p.market||""),po_type:String(p.po_type||""),planner_note:String(p.planner_note||""),updated_at:new Date().toISOString()};
+ const p=row.plan,modelCode=String(p.model_code||"").trim().toUpperCase();
+ if(!bomModelCodeExists(modelCode)){notify(`Model Code ${modelCode||"(trống)"} chưa có liên kết trong BOM. Vui lòng cập nhật BOM trước khi xác nhận PLAN.`,true);return;}
+ if(!bomMaterialCodeExists(row.rear)){notify(`Code ${row.rear} chưa có trong danh mục BOM. Không thể xác nhận phân bổ PLAN.`,true);return;}
+ const payload={plan_date:planDateOf(p),master_date:String(p.master||""),po_number:String(p.po_number||""),kit_code:String(p.kit_code||""),model_code:modelCode,rear_code:row.rear,qty:row.qty,l1,l2,l3,market:String(p.market||""),po_type:String(p.po_type||""),planner_note:String(p.planner_note||""),updated_at:new Date().toISOString()};
  const {data,error}=await db.from("material_plan_rear_allocations").upsert(payload,{onConflict:"plan_date,master_date,po_number,kit_code,model_code,rear_code"}).select("*").single();
  if(error){notify("Chưa lưu được L1/L2/L3. Hãy chạy SQL tạo bảng bổ sung trong file ZIP rồi thử lại. Chi tiết: "+error.message,true);return;}
  const old=planAllocations.findIndex(a=>planAllocationKey(a,a.rear_code)===row.key);if(old>=0)planAllocations[old]=data;else planAllocations.push(data);
@@ -942,7 +947,7 @@ async function saveForm(e){
  }else{
   v.qty=n(v.qty);v.code=v.code.trim().toUpperCase();v.area=v.area;if(!Number.isFinite(v.qty)||v.qty<=0){notify("Q'ty phải là số lớn hơn 0.",true);return}if(v.area==="REAR"&&!String(v.remark||"").trim()){notify("Tab REAR bắt buộc nhập Mục đích trước khi nhập/xuất.",true);return}if(["REAR","IQC","WD","RMA"].includes(v.area))v.code_total="";
   const exists=codes.some(c=>c.code===v.code);
-  if(!exists){notify("Code chưa có trong tab CODE. Hãy nhập danh mục Code trước.",true);return}
+  if(!exists){notify(`Code ${v.code||"(trống)"} chưa có trong BOM. Vui lòng thêm Code vào tab BOM trước khi nhập/xuất.`,true);return}
   if(v.movement==="Xuất"){
    const available=availableStock(v.area,v.code,v.item_type,editId);
    if(available<=0){notify((v.area==="IQC"?`Không thể xuất Code ${v.code}: IQC hiện không có tồn tổng khả dụng.`:`Không thể xuất Code ${v.code}: khu vực ${v.area}, loại ${v.item_type} hiện không có tồn khả dụng.`),true);return;}
@@ -1104,7 +1109,7 @@ async function importExcel(file){
    const allRows=items.map((r,i)=>({rowNo:i+2,master:toText(excelValue(r,["Master date","Master Date","Master"])),kit_code:toText(excelValue(r,["Mã Kit","Ma Kit","Kit Code"])),po_number:toText(excelValue(r,["Số PO","So PO","PO Number"])),po_type:toText(excelValue(r,["Loại PO","Loai PO","PO Type"])),model:toText(excelValue(r,["Model","MODEL"])),model_code:toText(excelValue(r,["Model Code","Code tổng","Code Tong"])).toUpperCase(),plan_qty:parseExcelQty(excelValue(r,["Plan Q'ty","Plan Qty","Plan Quantity"])),produced_qty:optionalExcelQty(excelValue(r,["Đã SX","Da SX","Produced Qty"])),remain_qty:optionalExcelQty(excelValue(r,["Remain","Còn lại","Remaining"])),plan_date:toText(excelValue(r,["Plan date","Plan Date"])),plan_start:toTimeText(excelValue(r,["Plan Start"])),plan_end:toTimeText(excelValue(r,["Time hoàn thành PO","Plan End"])),master_line:toText(excelValue(r,["Line GMES","Master Line"])),assigned_line:toText(excelValue(r,["Line ấn định","Line an dinh","Assigned Line"])),plan_status:toText(excelValue(r,["Plan Status"])),market:toText(excelValue(r,["Thị trường","Thi truong","Market"])),planner_note:toText(excelValue(r,["Ghi chú Planner","Ghi chu Planner","Planner Note"]))})).filter(r=>r.master||r.kit_code||r.po_number||r.model_code);
    const excludedUPL=allRows.filter(r=>/^UPL/i.test(String(r.po_number||"").trim())).length;
    const rows=allRows.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim()));
-   const errors=[];for(const r of rows){if(!r.plan_date)errors.push(`Dòng ${r.rowNo}: thiếu Plan Date.`);if(!r.kit_code)errors.push(`Dòng ${r.rowNo}: thiếu Mã Kit.`);if(!r.po_number)errors.push(`Dòng ${r.rowNo}: thiếu Số PO.`);if(!r.model_code)errors.push(`Dòng ${r.rowNo}: thiếu Model Code.`);if(!Number.isFinite(r.plan_qty)||r.plan_qty<0)errors.push(`Dòng ${r.rowNo}: Plan Q'ty phải là số không âm.`);if(r.produced_qty!==null&&(!Number.isFinite(r.produced_qty)||r.produced_qty<0))errors.push(`Dòng ${r.rowNo}: Đã SX phải là số không âm.`);if(r.remain_qty!==null&&(!Number.isFinite(r.remain_qty)||r.remain_qty<0))errors.push(`Dòng ${r.rowNo}: Remain phải là số không âm.`);}
+   const errors=[];for(const r of rows){if(!r.plan_date)errors.push(`Dòng ${r.rowNo}: thiếu Plan Date.`);if(!r.kit_code)errors.push(`Dòng ${r.rowNo}: thiếu Mã Kit.`);if(!r.po_number)errors.push(`Dòng ${r.rowNo}: thiếu Số PO.`);if(!r.model_code)errors.push(`Dòng ${r.rowNo}: thiếu Model Code.`);else if(!bomModelCodeExists(r.model_code))errors.push(`Dòng ${r.rowNo}: Model Code ${r.model_code} chưa có trong BOM (Code tổng/liên kết BOM).`);if(!Number.isFinite(r.plan_qty)||r.plan_qty<0)errors.push(`Dòng ${r.rowNo}: Plan Q'ty phải là số không âm.`);if(r.produced_qty!==null&&(!Number.isFinite(r.produced_qty)||r.produced_qty<0))errors.push(`Dòng ${r.rowNo}: Đã SX phải là số không âm.`);if(r.remain_qty!==null&&(!Number.isFinite(r.remain_qty)||r.remain_qty<0))errors.push(`Dòng ${r.rowNo}: Remain phải là số không âm.`);}
    if(errors.length)throw new Error("Excel KẾ HOẠCH có lỗi, chưa cập nhật dữ liệu.\n"+errors.slice(0,20).join("\n"));
    if(!rows.length)throw new Error("Không tìm thấy dữ liệu KẾ HOẠCH trong file Excel.");
    const {error}=await db.from("material_production_plans").upsert(rows.map(({rowNo,...r})=>r),{onConflict:"plan_date,kit_code,po_number,po_type,model,model_code"});
@@ -1162,7 +1167,7 @@ async function importExcel(file){
    const vendor=String(excelValue(r,["Vendor","Nhà cung cấp"])||"").trim();
    const box_number=String(excelValue(r,["Số Box","So Box","Box","Box Number"])||"").trim();
    const code_total=String(excelValue(r,["Code tổng","Code Tong","code_total"])||"").trim().toUpperCase();
-   if(!cm.has(code)){errors.push("Dòng "+rowNo+": Code "+code+" chưa có trong tab CODE.");return;}
+   if(!cm.has(code)){errors.push("Dòng "+rowNo+": Code "+code+" chưa có trong BOM. Vui lòng thêm Code vào tab BOM trước khi import.");return;}
    if(!Number.isFinite(qty)||qty<=0){errors.push("Dòng "+rowNo+": Q'ty phải là số lớn hơn 0.");return;}
    if(!typeOptionsForArea(area).includes(item_type)){errors.push("Dòng "+rowNo+": Loại "+item_type+" không hợp lệ. Chỉ nhận "+typeOptionsForArea(area).join("/ ")+".");return;}
    if(!movement){errors.push("Dòng "+rowNo+": Tình trạng phải là Nhập hoặc Xuất.");return;}
