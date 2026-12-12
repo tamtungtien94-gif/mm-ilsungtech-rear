@@ -703,6 +703,8 @@ function renderHandoverPanel(){
  const panelTitle=panel.querySelector("h3"),panelHint=panel.querySelector(".hint"),panelBadge=panel.querySelector(".badge");
  const area=tabInfo[currentTab]?.area||currentTab;
  panelTitle.textContent=currentTab==="RMA"?"GIAO NHẬN IQC ↔ RMA":(currentTab==="IQC"?"GIAO NHẬN REAR ↔ IQC":"GIAO NHẬN REAR ↔ IQC");
+ const confirmedTitle=confirmedWrap?.querySelector("h3");
+ if(confirmedTitle)confirmedTitle.textContent=currentTab==="RMA"?"THÔNG TIN GIAO NHẬN ĐÃ XÁC NHẬN (RMA)":(currentTab==="IQC"?"THÔNG TIN GIAO NHẬN ĐÃ XÁC NHẬN (IQC)":"THÔNG TIN GIAO NHẬN ĐÃ XÁC NHẬN (REAR)");
  panelHint.textContent="Hiển thị cả phiếu Xuất và Nhập chưa CF của khu vực này. Tất cả tài khoản đang hoạt động có quyền Xem khu vực nhận đều thấy phiếu; chỉ khu vực nhận mới có nút CF. CF xong, phiếu chuyển xuống Thông tin giao nhận đã xác nhận.";
  const normArea=v=>String(v||"").trim().toUpperCase();
  const normMovement=v=>String(v||"").trim().toLocaleLowerCase("vi");
@@ -748,8 +750,8 @@ function renderHandoverPanel(){
  panelBadge.textContent=pendingRows.length?`Chờ xác nhận: ${pendingRows.length}`:"Không có phiếu chờ";
  if(!pendingRows.length)body.innerHTML=`<tr><td class="empty" colspan="7">Không có giao dịch đang chờ xác nhận tại ${esc(area)}</td></tr>`;
  else body.innerHTML=pendingRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td><span class="badge out">Chờ ${esc(r.direction.split(" → ")[1])} xác nhận</span></td><td>${r.action}</td></tr>`).join("");
- if(confirmedWrap)confirmedWrap.classList.toggle("hidden",!["REAR","RMA"].includes(currentTab));
- if(confirmedBody&&["REAR","RMA"].includes(currentTab)){
+ if(confirmedWrap)confirmedWrap.classList.toggle("hidden",!["REAR","IQC","RMA"].includes(currentTab));
+ if(confirmedBody&&["REAR","IQC","RMA"].includes(currentTab)){
   if(!confirmedRows.length)confirmedBody.innerHTML=`<tr><td class="empty" colspan="8">Chưa có giao dịch nào được xác nhận</td></tr>`;
   else confirmedBody.innerHTML=confirmedRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td class="num">${r.confirmedQty!==null&&r.confirmedQty!==undefined?fmt(r.confirmedQty):"—"}</td><td>${esc(r.confirmedBy||"—")}</td><td>${esc(r.confirmedAt?formatDateTime(r.confirmedAt):"—")}</td></tr>`).join("");
  }
