@@ -255,15 +255,21 @@ function rebuildTransferIndex(){
  transferPeerByRef=new Map();
  for(const t of transactions){if(!t.transfer_ref)continue;const a=transferPeerByRef.get(t.transfer_ref)||[];a.push(t);transferPeerByRef.set(t.transfer_ref,a);}
 }
+async function loadPendingTransferRows(){
+ const {data,error}=await db.rpc("mm_pending_transfer_rows");
+ if(error)throw error;
+ return Array.isArray(data)?data:[];
+}
 async function reloadTransactions(){
  const fresh=await fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]);
- transactions=fresh;rebuildTransferIndex();render();
+ let pending=[];try{pending=await loadPendingTransferRows();}catch(error){console.warn("Không tải được hàng chờ giao nhận qua RPC:",error);}
+ const byId=new Map();[...fresh,...pending].forEach(row=>byId.set(String(row.id),row));
+ transactions=[...byId.values()];rebuildTransferIndex();render();
 }
 function mergeTransactionRows(rows){
  const incoming=Array.isArray(rows)?rows:[];
  const ids=new Set(incoming.map(x=>String(x.id)));
- const refs=new Set(incoming.map(x=>String(x.transfer_ref||"")).filter(Boolean));
- transactions=transactions.filter(x=>!ids.has(String(x.id))&&!(x.transfer_ref&&refs.has(String(x.transfer_ref)))).concat(incoming);
+ transactions=transactions.filter(x=>!ids.has(String(x.id))).concat(incoming);
  transactions.sort((a,b)=>String(b.trans_date||b.created_at||"").localeCompare(String(a.trans_date||a.created_at||"")));
  rebuildTransferIndex();render();
 }
@@ -294,8 +300,10 @@ function signed(t){const qty=(t.movement==="Nhập"&&t.transfer_ref&&t.confirmed
 // Tồn khả dụng: IQC quản lý tồn tổng theo Code, không chia theo Loại.
 // Các loại OK/Đầu Chuyền/NG vẫn được lưu trên từng phiếu giao dịch để bàn giao nhóm.
 // Các khu vực khác tiếp tục kiểm tra tồn theo đúng Loại.
+function normStockType(value){return String(value??"").trim().normalize("NFC").toLocaleLowerCase("vi");}
 function availableStock(area,code,itemType,excludeId=null){
- return transactions.filter(t=>t.area===area&&String(t.code||"").toUpperCase()===String(code||"").toUpperCase()&&(area==="IQC"||t.item_type===itemType)&&t.id!==excludeId&&(t.transfer_status!=="pending"||t.movement==="Xuất")).reduce((sum,t)=>sum+signed(t),0);
+ const targetCode=String(code||"").trim().toUpperCase(),targetType=normStockType(itemType);
+ return transactions.filter(t=>String(t.area||"").trim().toUpperCase()===String(area||"").trim().toUpperCase()&&String(t.code||"").trim().toUpperCase()===targetCode&&(area==="IQC"||normStockType(t.item_type)===targetType)&&String(t.id)!==String(excludeId)&&(t.transfer_status!=="pending"||t.movement==="Xuất")).reduce((sum,t)=>sum+signed(t),0);
 }
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
 function modelMap(){return new Map(codes.map(c=>[c.code,c.model||""]))}
@@ -398,7 +406,7 @@ async function loadAll(expectedUid,expectedGeneration){
  const jobs=[
   ["Danh mục BOM",()=>fetchAllRows("code_master","code_total,code,description,model,created_at,updated_at",[{column:"code"}]),rows=>{codes=rows||[]}],
   ["Liên kết Code tổng",()=>fetchAllRows("code_total_links","code_total,code",[{column:"code_total"}]),rows=>{codeLinks=rows||[]}],
-  ["Giao dịch kho",()=>fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]),rows=>{transactions=rows||[]}],
+  ["Giao dịch kho",async()=>{const base=await fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]);let pending=[];try{pending=await loadPendingTransferRows();}catch(e){console.warn("Pending transfer RPC:",e);}const byId=new Map();[...(base||[]),...(pending||[])].forEach(row=>byId.set(String(row.id),row));return [...byId.values()];},rows=>{transactions=rows||[]}],
   ["Kế hoạch",()=>fetchAllRows("material_production_plans","*",[{column:"created_at",ascending:false}]),rows=>{productionPlans=rows||[]}],
   ["Phân bổ kế hoạch",()=>fetchAllRows("material_plan_rear_allocations","*",[{column:"updated_at",ascending:false}]),rows=>{planAllocations=rows||[]}],
   ["Tài khoản nhân viên",()=>fetchAllRows("employee_accounts","user_id,full_name,email",[{column:"full_name"}]),rows=>{employeeNameMap=new Map((rows||[]).map(x=>[x.user_id,x.full_name||x.email||x.user_id]))}]
@@ -482,9 +490,9 @@ function stockSummary(){
 function areaStockSummary(tab){
  const area=tabInfo[tab]?.area;if(!area)return [];
  const grouped=new Map(),cm=codeMap(),mm=modelMap(),types=tab==="REAR"?["OK","Đầu Chuyền"]:(tab==="IQC"?[...new Set(transactions.filter(t=>t.area===area&&t.item_type).map(t=>t.item_type))]:typeDisplayOptionsForArea(area));
- transactions.filter(t=>t.area===area&&types.includes(t.item_type)&&t.transfer_status!=="pending").forEach(t=>{
+ transactions.filter(t=>t.area===area&&types.some(type=>normStockType(type)===normStockType(t.item_type))&&t.transfer_status!=="pending").forEach(t=>{
   if(!grouped.has(t.code))grouped.set(t.code,{model:mm.get(t.code)||"",code:t.code,description:cm.get(t.code)||"",byType:Object.fromEntries(types.map(x=>[x,0])),total:0});
-  const row=grouped.get(t.code);row.byType[t.item_type]=(row.byType[t.item_type]||0)+signed(t);row.total+=signed(t);
+  const row=grouped.get(t.code);const matchedType=types.find(type=>normStockType(type)===normStockType(t.item_type))||t.item_type;row.byType[matchedType]=(row.byType[matchedType]||0)+signed(t);row.total+=signed(t);
  });
  return sortByModelAZ([...grouped.values()].filter(r=>r.total!==0||types.some(x=>r.byType[x]!==0)));
 }
@@ -720,9 +728,11 @@ async function confirmIqcReceipt(id){
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại IQC (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận IQC nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng giao; tồn IQC cộng theo số lượng thực nhận."))return;
- const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("id",row.id).eq("area","IQC").eq("transfer_status","pending").select("*");
+ const {data,error}=await db.rpc("mm_confirm_pending_transfer",{p_transaction_id:row.id,p_confirmed_qty:confirmedQty});
  if(error){notify("Không xác nhận được giao nhận IQC: "+error.message,true);return;}
- notify("IQC đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");if(!data||data.length===0){notify("Không cập nhật được phiếu nhận. Hãy tải lại dữ liệu và kiểm tra quyền Xem của khu vực nhận.",true);await reloadTransactions();return;}mergeTransactionRows(data);
+ const updated=Array.isArray(data)?data:(data?[data]:[]);
+ if(!updated.length){notify("Phiếu không còn chờ xác nhận hoặc tài khoản không có quyền Xem IQC.",true);await reloadTransactions();return;}
+ notify("IQC đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");mergeTransactionRows(updated);
 }
 function updateStats(){
  const s=stockSummary();
@@ -816,6 +826,7 @@ function openTx(row=null,restoreDraft=true){
 function resetTxFormAfterSave(area,savedDate){
  const form=$("inlineForm");
  if(!form)return;
+ const retainedIqcPurpose=area==="IQC"?form.querySelector('[name="remark"]')?.value:"";
  form.querySelectorAll("input,select,textarea").forEach(el=>{
   if(el.name==="area"||el.type==="hidden")return;
   if(el.name==="trans_date"){el.value=savedDate||today();return;}
@@ -826,6 +837,7 @@ function resetTxFormAfterSave(area,savedDate){
    el.value="";
   }else el.value="";
  });
+ if(area==="IQC"&&retainedIqcPurpose){const purpose=form.querySelector('[name="remark"]');if(purpose)purpose.value=retainedIqcPurpose;}
  bindAutocomplete($("inlineFields"));
 }
 function closeModal(){$("modal").classList.remove("open");editId=null}
