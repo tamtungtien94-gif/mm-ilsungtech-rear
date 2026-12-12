@@ -1039,7 +1039,7 @@ async function importExcel(file){
    const {error:deleteError}=await db.from("material_production_plans").delete().eq("plan_date",workDate);
    if(deleteError)throw new Error("Không thể xóa PLAN ngày hiện tại; chưa import dữ liệu mới: "+deleteError.message);
    const {error:insertError}=await db.from("material_production_plans").insert(payload);
-   if(insertError)throw new Error("Đã xóa PLAN ngày hiện tại nhưng import mới bị lỗi: "+insertError.message+". Vui lòng import lại file Excel hợp lệ ngay.");
+   if(insertError)throw new Error("Import PLAN ngày hiện tại thất bại: "+insertError.message+". Dữ liệu PLAN ngày này đã được xóa; hãy kiểm tra lỗi và import lại file Excel. Các tab khác không bị ảnh hưởng.");
    notify("Đã thay mới hoàn toàn "+rows.length+" dòng PLAN ngày "+workDate+"; bỏ qua "+excludedUPL+" dòng có Số PO bắt đầu UPL.");await loadAll();return;
   }
 
