@@ -482,7 +482,7 @@ function stockSummary(){
 function areaStockSummary(tab){
  const area=tabInfo[tab]?.area;if(!area)return [];
  const grouped=new Map(),cm=codeMap(),mm=modelMap(),types=tab==="REAR"?["OK","Đầu Chuyền"]:(tab==="IQC"?[...new Set(transactions.filter(t=>t.area===area&&t.item_type).map(t=>t.item_type))]:typeDisplayOptionsForArea(area));
- transactions.filter(t=>t.area===area&&types.includes(t.item_type)&&(t.transfer_status!=="pending"||t.movement==="Xuất")).forEach(t=>{
+ transactions.filter(t=>t.area===area&&types.includes(t.item_type)&&t.transfer_status!=="pending").forEach(t=>{
   if(!grouped.has(t.code))grouped.set(t.code,{model:mm.get(t.code)||"",code:t.code,description:cm.get(t.code)||"",byType:Object.fromEntries(types.map(x=>[x,0])),total:0});
   const row=grouped.get(t.code);row.byType[t.item_type]=(row.byType[t.item_type]||0)+signed(t);row.total+=signed(t);
  });
@@ -720,9 +720,15 @@ async function confirmIqcReceipt(id){
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại IQC (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận IQC nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng giao; tồn IQC cộng theo số lượng thực nhận."))return;
- const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("id",row.id).eq("area","IQC").eq("transfer_status","pending").select("*");
+ const confirmedAt=new Date().toISOString();
+ const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:confirmedAt,confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("id",row.id).eq("area","IQC").eq("transfer_status","pending").select("*");
  if(error){notify("Không xác nhận được giao nhận IQC: "+error.message,true);return;}
- notify("IQC đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");if(!data||data.length===0){notify("Không cập nhật được phiếu nhận. Hãy tải lại dữ liệu và kiểm tra quyền Sửa của khu vực nhận.",true);await reloadTransactions();return;}mergeTransactionRows(data);
+ if(!data||data.length===0){notify("Không cập nhật được phiếu nhận IQC. Hãy tải lại dữ liệu và kiểm tra quyền Sửa của IQC.",true);await reloadTransactions();return;}
+ // Chỉ khi IQC xác nhận mới ghi nhận xuất ở REAR. Đồng bộ trạng thái cả hai dòng để phiếu chờ biến mất và tồn hai bên cập nhật cùng lúc.
+ const {data:senderData,error:senderError}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_at:confirmedAt,confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("transfer_ref",row.transfer_ref).eq("area","REAR").eq("movement","Xuất").eq("transfer_status","pending").select("*");
+ if(senderError){notify("IQC đã xác nhận nhưng chưa đồng bộ được phiếu xuất REAR: "+senderError.message+". Vui lòng tải lại và kiểm tra phiếu giao nhận.",true);await reloadTransactions();return;}
+ notify("IQC đã xác nhận nhận hàng. Phiếu xuất REAR và phiếu nhập IQC đã được xác nhận; tồn kho được cập nhật.");
+ mergeTransactionRows([...data,...(senderData||[])]);
 }
 function updateStats(){
  const s=stockSummary();
