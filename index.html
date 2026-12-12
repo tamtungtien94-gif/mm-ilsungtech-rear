@@ -735,7 +735,8 @@ function updateStats(){
  $("sOut").textContent=fmt(transactions.filter(x=>x.movement==="Xuất").reduce((a,x)=>a+n(x.qty),0));
 }
 function field(label,name,type="text",value="",required=true,opts=null){
- let control=opts?`<select name="${name}" ${required?"required":""}>${opts.map(o=>`<option ${o===value?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input name="${name}" type="${type}" value="${esc(value)}" ${required?"required":""} ${type==="number"?'min="0" step="0.001"':""}>`;
+ const blankable=["item_type","movement"].includes(name);
+ let control=opts?`<select name="${name}" ${required?"required":""}>${blankable?`<option value="" ${value===""?"selected":""}>-- Chọn --</option>`:""}${opts.map(o=>`<option value="${esc(o)}" ${o===value?"selected":""}>${esc(o)}</option>`).join("")}</select>`:`<input name="${name}" type="${type}" value="${esc(value)}" ${required?"required":""} ${type==="number"?'min="0" step="0.001"':""}>`;
  return `<div class="field"><label>${label}</label>${control}</div>`;
 }
 function openCode(row=null){
@@ -806,9 +807,9 @@ function openTx(row=null,restoreDraft=true){
  $("inlineFields").innerHTML=field("Ngày","trans_date","date",row?.trans_date||today(),true)+
  autocompleteField("Code","code",row?.code||"","code")+
  (showTotal?autocompleteField("Code tổng","code_total",row?.code_total||"","total"):"")+
- field("Q'ty","qty","number",row?.qty??(area==="IQC"?"":1),area!=="IQC")+
- field("Loại","item_type","text",row?.item_type||(area==="IQC"?"":typeOptionsForArea(area)[0]),area!=="IQC",area==="IQC"?["",...typeOptionsForArea(area),...(row?.item_type&&!typeOptionsForArea(area).includes(row.item_type)?[row.item_type]:[])]:typeOptionsForArea(area))+
- field("Tình trạng","movement","text",row?.movement||(area==="IQC"?"":(typeof can==="function"&&!can(currentTab,"in")&&can(currentTab,"out")?"Xuất":"Nhập")),area!=="IQC",area==="IQC"?["","Nhập","Xuất"]:(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
+ field("Q'ty","qty","number",row?.qty??"",true)+
+ field("Loại","item_type","text",row?.item_type||"",true,typeOptionsForArea(area))+
+ field("Tình trạng","movement","text",row?.movement||"",true,(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
  (area==="RMA"?"":(area==="REAR"?`<div class="field"><label>Mục đích (bắt buộc)</label><input name="remark" list="rearRemarkOptions" value="${esc(row?.remark||"")}" required placeholder="Chọn trong danh sách hoặc nhập nội dung khác"><datalist id="rearRemarkOptions">${REAR_REMARK_OPTIONS.map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>`:area==="IQC"?field("Mục Đích","remark","select",row?.remark||"",true,["Nhận MM ILSUNG","Xuất MM ILSUNG","RMA"]):field("Remark","remark","text",row?.remark||"",false)))+
  (area==="RMA"?field("Vendor","vendor","text",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Mục Đích","remark","text",row?.remark||RMA_PURPOSE_OPTIONS[0],false,[...new Set([...RMA_PURPOSE_OPTIONS,...(row?.remark&&!RMA_PURPOSE_OPTIONS.includes(row.remark)?[row.remark]:[])])]):"")+
  (area==="WD"?field("Vendor","vendor","select",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Số Box","box_number","text",row?.box_number||"",false):"")+
