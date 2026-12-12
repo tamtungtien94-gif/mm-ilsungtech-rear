@@ -330,11 +330,15 @@ async function init(){
   return;
  }
  db.auth.onAuthStateChange((_event,s)=>{
-  void processAuthSession(s).catch(err=>{
-   console.error("Lỗi xử lý phiên đăng nhập:",err);
-   if($("app")&&!$("app").classList.contains("hidden"))
-    notify("Không tải được dữ liệu tài khoản: "+(err?.message||String(err)),true);
-  });
+  // Không gọi truy vấn Supabase ngay bên trong callback auth (tránh khóa auth/deadlock).
+  setTimeout(()=>{
+   void processAuthSession(s).catch(err=>{
+    console.error("Lỗi xử lý phiên đăng nhập:",err);
+    $("loginBox").classList.remove("hidden");
+    $("loginMsg").textContent="Đã xác thực nhưng không tải được hệ thống: "+(err?.message||String(err));
+    if($("app")&&!$("app").classList.contains("hidden")) notify("Không tải được dữ liệu tài khoản: "+(err?.message||String(err)),true);
+   });
+  },0);
  });
  try{
   const {data,error}=await db.auth.getSession();
@@ -1405,7 +1409,7 @@ $("loginBtn").onclick=async()=>{
  if(!db||!db.auth){$("loginMsg").textContent="Supabase chưa khởi tạo. Kiểm tra config.js và tải lại trang.";return;}
  const identifier=$("email").value.trim(),password=$("password").value;
  if(!identifier||!password){$("loginMsg").textContent="Nhập mã nhân viên/Gmail và mật khẩu.";return;}
- $("loginBtn").disabled=true;$("loginMsg").textContent="Đang xác thực...";
+ const btn=$("loginBtn");btn.disabled=true;btn.textContent="Đang đăng nhập...";$("loginMsg").textContent="Đang xác thực tài khoản...";
  try{
   if(identifier.includes("@")){
    const {error}=await db.auth.signInWithPassword({email:identifier.toLowerCase(),password});
@@ -1418,10 +1422,21 @@ $("loginBtn").onclick=async()=>{
    const {error:setError}=await db.auth.setSession({access_token:data.session.access_token,refresh_token:data.session.refresh_token});
    if(setError)throw setError;
   }
-  $("loginMsg").textContent="Đăng nhập thành công.";
- }catch(err){$("loginMsg").textContent=err.message||"Đăng nhập không thành công.";}
- finally{$("loginBtn").disabled=false;}
+  // Chủ động lấy session và mở ứng dụng, không phụ thuộc riêng vào auth event.
+  const {data,error}=await db.auth.getSession();
+  if(error)throw error;
+  if(!data?.session?.user?.id)throw new Error("Đăng nhập chưa tạo được phiên hợp lệ. Vui lòng thử lại.");
+  await processAuthSession(data.session);
+  if($("app").classList.contains("hidden"))throw new Error("Đã xác thực nhưng ứng dụng chưa mở. Kiểm tra quyền truy cập và tải lại trang.");
+  $("loginMsg").textContent="";
+ }catch(err){
+  console.error("Lỗi đăng nhập:",err);
+  $("loginBox").classList.remove("hidden");
+  $("loginMsg").textContent="Đăng nhập thất bại: "+(err?.message||String(err));
+ }finally{btn.disabled=false;btn.textContent="Đăng nhập";}
 };
+$("password").addEventListener("keydown",e=>{if(e.key==="Enter")$("loginBtn").click();});
+$("email").addEventListener("keydown",e=>{if(e.key==="Enter")$("password").focus();});
 $("changePasswordBtn").onclick=()=>{
   $("changePasswordForm").reset();$("changePasswordMsg").textContent="";$("changePasswordModal").classList.add("open");
 };
