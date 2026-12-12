@@ -778,7 +778,11 @@ function saveTxDraft(){
  if(!area||!session?.user)return;
  const values={};
  new FormData(form).forEach((value,key)=>{values[key]=String(value??"")});
- const hasContent=Object.entries(values).some(([k,v])=>!['area','trans_date','qty','item_type','movement'].includes(k)&&v.trim()!=="");
+ // Jangan simpan bản nháp chỉ vì select đang tự chọn giá trị đầu tiên (ví dụ "Nhận MM ILSUNG").
+ // Chỉ giữ bản nháp khi người dùng đã nhập Code hoặc Q'ty thực tế.
+ const codeValue=String(values.code||"").trim();
+ const qtyValue=String(values.qty||"").trim();
+ const hasContent=codeValue!=="" || qtyValue!=="";
  const key=txDraftKey(area);
  if(!hasContent){localStorage.removeItem(key);return;}
  try{localStorage.setItem(key,JSON.stringify({version:1,area,userId:session.user.id,savedAt:new Date().toISOString(),values}));}
@@ -788,6 +792,10 @@ function clearTxDraft(area){try{localStorage.removeItem(txDraftKey(area));}catch
 function applyTxDraft(area){
  const draft=readTxDraft(area);
  if(!draft||draft.userId!==session?.user?.id||draft.area!==area||!draft.values)return false;
+ // Bỏ bản nháp rỗng/cũ chỉ chứa giá trị mặc định của các danh sách chọn.
+ if(!String(draft.values.code||"").trim() && !String(draft.values.qty||"").trim()){
+  clearTxDraft(area);return false;
+ }
  const form=$("inlineForm");
  Object.entries(draft.values).forEach(([name,value])=>{
   const input=form.querySelector(`[name="${CSS.escape(name)}"]`);
@@ -834,8 +842,8 @@ function resetTxFormAfterSave(area,savedDate){
    el.removeAttribute("value");
   }
  });
- clearTxDraft(area);
  bindAutocomplete($("inlineFields"));
+ clearTxDraft(area);
 }
 function closeModal(){$("modal").classList.remove("open");editId=null}
 async function deleteCode(code){
