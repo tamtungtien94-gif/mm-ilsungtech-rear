@@ -295,15 +295,27 @@ function n(v){const x=Number(v||0);return Number.isFinite(x)?x:0}
 function fmt(v){return n(v).toLocaleString("en-US",{maximumFractionDigits:3})}
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function today(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`}
-function signed(t){const qty=(t.movement==="Nhập"&&t.transfer_ref&&t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?n(t.confirmed_qty):n(t.qty);return t.movement==="Nhập"?qty:-n(t.qty)}
-// Tồn khả dụng theo đúng khu vực và loại hàng; phiếu đang chờ xác nhận không được tính.
-// Tồn khả dụng: IQC quản lý tồn tổng theo Code, không chia theo Loại.
-// Các loại OK/Đầu Chuyền/NG vẫn được lưu trên từng phiếu giao dịch để bàn giao nhóm.
-// Các khu vực khác tiếp tục kiểm tra tồn theo đúng Loại.
+function signed(t){
+ const movement=String(t.movement||"").trim().toLocaleLowerCase("vi");
+ const isIn=movement==="nhập";
+ const qty=(isIn&&t.transfer_ref&&t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?n(t.confirmed_qty):n(t.qty);
+ return isIn?qty:-n(t.qty);
+}
+// Tồn khả dụng phải dùng cùng quy tắc với bảng TỒN: chỉ tính giao dịch đã xác nhận.
+// Trước đây availableStock vẫn trừ phiếu Xuất đang pending trong khi areaStockSummary loại
+// toàn bộ pending, khiến bảng hiện 700 nhưng form xuất lại báo còn 0.
 function normStockType(value){return String(value??"").trim().normalize("NFC").toLocaleLowerCase("vi");}
 function availableStock(area,code,itemType,excludeId=null){
- const targetCode=String(code||"").trim().toUpperCase(),targetType=normStockType(itemType);
- return transactions.filter(t=>String(t.area||"").trim().toUpperCase()===String(area||"").trim().toUpperCase()&&String(t.code||"").trim().toUpperCase()===targetCode&&(area==="IQC"||normStockType(t.item_type)===targetType)&&String(t.id)!==String(excludeId)&&(t.transfer_status!=="pending"||t.movement==="Xuất")).reduce((sum,t)=>sum+signed(t),0);
+ const targetArea=String(area||"").trim().normalize("NFC").toLocaleUpperCase("vi");
+ const targetCode=String(code||"").trim().normalize("NFC").toLocaleUpperCase("vi");
+ const targetType=normStockType(itemType);
+ return transactions.filter(t=>
+  String(t.area||"").trim().normalize("NFC").toLocaleUpperCase("vi")===targetArea&&
+  String(t.code||"").trim().normalize("NFC").toLocaleUpperCase("vi")===targetCode&&
+  (targetArea==="IQC"||normStockType(t.item_type)===targetType)&&
+  String(t.id)!==String(excludeId)&&
+  String(t.transfer_status||"").trim().toLowerCase()!=="pending"
+ ).reduce((sum,t)=>sum+signed(t),0);
 }
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
 function modelMap(){return new Map(codes.map(c=>[c.code,c.model||""]))}
