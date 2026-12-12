@@ -179,7 +179,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 <h3>Phân quyền theo tab</h3><div class="tablewrap"><table class="permission-table" style="min-width:760px"><thead><tr><th>Tab</th><th>Xem</th><th>Nhập</th><th>Xuất</th><th>Sửa</th><th>Xóa</th><th>Excel</th><th>Thêm</th></tr></thead><tbody id="createPermissionMatrix"></tbody></table></div>
 <div class="dialogfoot"><button type="button" class="secondary" id="cancelCreateAccount">Hủy</button><button type="submit" id="submitCreateAccount">Tạo tài khoản</button></div></form></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 <script src="./config.js"></script>
 <div class="modal" id="adminResetPasswordModal"><div class="dialog" style="width:min(460px,100%)">
  <h2>ADM – RESET MẬT KHẨU NHÂN VIÊN</h2>
@@ -959,16 +959,31 @@ function exportExcel(){
   ...(r.area==="RMA"||r.area==="WD"?{Vendor:r.vendor||""}:{}),
   ...(r.area==="WD"?{"Số Box":r.box_number||""}:{})
  }));
- const ws=XLSX.utils.json_to_sheet(data),wb=XLSX.utils.book_new();
- // Set readable column widths so MODEL, Code, Des and quantities are not clipped in Excel.
+ const wb=XLSX.utils.book_new();
  const headers=(data.length?Object.keys(data[0]):[]);
- ws["!cols"]=headers.map(key=>{
-   const values=data.map(row=>row[key]===null||row[key]===undefined?"":String(row[key]));
-   const maxLen=Math.max(key.length,...values.map(v=>v.length));
-   return {wch:Math.min(48,Math.max(12,maxLen+3))};
- });
- if(ws["!ref"]) ws["!autofilter"]={ref:ws["!ref"]};
- ws["!freeze"]={xSplit:0,ySplit:1,topLeftCell:"A2",activePane:"bottomLeft",state:"frozen"};
+ let ws;
+ if(currentTab==="PLAN"){
+   const title="Data Rear Sorting Out Line";
+   ws=XLSX.utils.aoa_to_sheet([[title],headers,...data.map(row=>headers.map(h=>row[h]??""))]);
+   ws["!merges"]=[{s:{r:0,c:0},e:{r:0,c:Math.max(0,headers.length-1)}}];
+   ws["!rows"]=[{hpt:28},{hpt:24}];
+   const range=XLSX.utils.decode_range(ws["!ref"]);
+   const thin={style:"thin",color:{rgb:"808080"}},thick={style:"medium",color:{rgb:"000000"}};
+   for(let R=range.s.r;R<=range.e.r;R++)for(let C=range.s.c;C<=range.e.c;C++){
+     const cell=ws[XLSX.utils.encode_cell({r:R,c:C})];if(!cell)continue;
+     const isTitle=R===0,isHeader=R===1;
+     cell.s={font:{name:"Arial",sz:isTitle?16:11,bold:isTitle||isHeader,underline:isTitle?"single":false,color:{rgb:"000000"}},alignment:{horizontal:isTitle?"center":(isHeader?"center":"left"),vertical:"center"},fill:isHeader?{patternType:"solid",fgColor:{rgb:"D9EAD3"}}:undefined,border:{top:R===range.s.r?thick:thin,bottom:R===range.e.r?thick:thin,left:C===range.s.c?thick:thin,right:C===range.e.c?thick:thin}};
+     if(R>=2&&[3,4,5,6].includes(C)){cell.s.alignment={horizontal:"right",vertical:"center"};cell.s.numFmt=C===5?'#,##0;[Red](#,##0);0':'#,##0';if(C===5&&Number(cell.v)<0)cell.s.font={name:"Arial",sz:11,color:{rgb:"C00000"},bold:true};}
+   }
+   ws["!cols"]=[{wch:20},{wch:20},{wch:18},{wch:12},{wch:12},{wch:16},{wch:12}];
+   ws["!autofilter"]={ref:`A2:${XLSX.utils.encode_col(headers.length-1)}${Math.max(2,data.length+2)}`};
+   ws["!freeze"]={xSplit:0,ySplit:2,topLeftCell:"A3",activePane:"bottomLeft",state:"frozen"};
+ }else{
+   ws=XLSX.utils.json_to_sheet(data);
+   ws["!cols"]=headers.map(key=>{const values=data.map(row=>row[key]===null||row[key]===undefined?"":String(row[key]));const maxLen=Math.max(key.length,...values.map(v=>v.length));return {wch:Math.min(48,Math.max(12,maxLen+3))};});
+   if(ws["!ref"]) ws["!autofilter"]={ref:ws["!ref"]};
+   ws["!freeze"]={xSplit:0,ySplit:1,topLeftCell:"A2",activePane:"bottomLeft",state:"frozen"};
+ }
  ws["!sheetViews"]=[{showGridLines:false}];
  XLSX.utils.book_append_sheet(wb,ws,currentTab);
  XLSX.writeFile(wb,currentTab+"_Export.xlsx");
