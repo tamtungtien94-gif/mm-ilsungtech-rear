@@ -828,8 +828,12 @@ function resetTxFormAfterSave(area,savedDate){
     const blank=document.createElement("option");blank.value="";blank.textContent="-- Chọn --";el.insertBefore(blank,el.firstChild);
    }
    el.value="";
-  }else el.value="";
+  }else{
+   el.value="";
+   el.removeAttribute("value");
+  }
  });
+ clearTxDraft(area);
  bindAutocomplete($("inlineFields"));
 }
 function closeModal(){$("modal").classList.remove("open");editId=null}
@@ -899,7 +903,7 @@ async function saveForm(e){
   }
  }
  if(result.error){notify(result.error.message,true);return}
- if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area,savedDate=v.trans_date;clearTxDraft(savedArea);editId=null;resetTxFormAfterSave(savedArea,savedDate);}notify("Đã lưu dữ liệu. Biểu mẫu đã được làm trống, giữ lại Ngày.");if(savedTransferRef){if(!savedTransferRows?.length)await reloadTransferRef(savedTransferRef);}else if(result?.data?.length){mergeTransactionRows(result.data);}else{await reloadTransactions();}
+ if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area,savedDate=v.trans_date;clearTxDraft(savedArea);editId=null;resetTxFormAfterSave(savedArea,savedDate);}notify("Đã lưu dữ liệu. Đã xóa các ô giao dịch và giữ lại Ngày.");if(savedTransferRef){if(!savedTransferRows?.length)await reloadTransferRef(savedTransferRef);}else if(result?.data?.length){mergeTransactionRows(result.data);}else{await reloadTransactions();}
 };
 function templateRows(){
  if(currentTab==="KHOACH")return {name:"Mau_KE_HOACH",headers:["Line ấn định","Plan date","Line GMES","Model","Master date","Model Code","Số PO","Plan Q'ty","Thị trường","Plan Start","Time hoàn thành PO","Time input muộn nhất","Ghi chú Planner","Mã Kit","Loại PO"],rows:[["LINE-A","2026-12-09","LINE-A","S958","2026-12-09","CT001","PO001",100,"Domestic","08:00","20:00","19:00","Ghi chú kế hoạch","KIT001","MP"]]};
