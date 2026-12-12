@@ -84,6 +84,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       <button class="tab hidden" id="accountsTab" data-tab="ACCOUNTS">TÀI KHOẢN</button>
     </nav>
     <div class="actions" id="actions">
+      <button class="secondary hidden" id="deletePlanDateBtn" type="button">Xóa PLAN ngày chọn</button>
       <button class="secondary" id="templateBtn">Tải file mẫu Excel</button>
       <label class="filelabel secondary" for="excelFile">Import Excel</label><input id="excelFile" type="file" accept=".xlsx,.xls,.csv" class="hidden">
       <button class="secondary" id="exportBtn">Export Excel</button>
@@ -1333,6 +1334,15 @@ $('adminResetPasswordForm').onsubmit=async e=>{
 
 function updatePermissionControls(){
  const tab=currentTab,areaTab=["REAR","IQC","FG","WD","RMA"].includes(tab);
+ const deletePlanBtn=$("deletePlanDateBtn");
+ if(deletePlanBtn){
+  const workDate=today();
+  const canDeleteCurrent=tab==="KHOACH"&&can("KHOACH","add")&&selectedPlanDate===workDate;
+  deletePlanBtn.classList.toggle("hidden",tab!=="KHOACH");
+  deletePlanBtn.disabled=!canDeleteCurrent;
+  deletePlanBtn.title=canDeleteCurrent?"Xóa toàn bộ PLAN của ngày đang làm việc trước khi import lại":"Chỉ được xóa PLAN của ngày làm việc hiện tại; hãy chọn đúng ngày.";
+ }
+
  const canAdd=tab==="CODE"?can("CODE","add"):(tab==="KHOACH"?false:(areaTab&&(can(tab,"in")||can(tab,"out"))));
  $("addBtn").classList.toggle("hidden",!canAdd);
  $("exportBtn").classList.toggle("hidden",!can(tab,"excel"));
@@ -1471,6 +1481,22 @@ $("addBtn").onclick=()=>currentTab==="CODE"?openCode():openTx();
 $("cancelBtn").onclick=closeModal;$("modal").onclick=e=>{if(e.target===$("modal"))closeModal()};
 $("clearEntryBtn").onclick=()=>{clearTxDraft(tabInfo[currentTab].area);openTx(null,false);notify("Đã xóa bản nháp nhập liệu.")};
 $("refreshBtn").onclick=loadAll;
+$("deletePlanDateBtn").onclick=async()=>{
+ const workDate=today();
+ if(currentTab!=="KHOACH"||!can("KHOACH","add")){notify("Bạn không có quyền xóa PLAN.",true);return;}
+ if(selectedPlanDate!==workDate){notify("Chỉ được xóa PLAN của ngày làm việc hiện tại ("+workDate+"). Hãy chọn đúng ngày.",true);return;}
+ const count=productionPlans.filter(r=>planDateOf(r)===workDate).length;
+ if(!count){notify("Không có PLAN ngày "+workDate+" để xóa.");return;}
+ if(!confirm("Xác nhận xóa toàn bộ "+count+" dòng PLAN ngày "+workDate+"? Dữ liệu ngày trước sẽ được giữ nguyên."))return;
+ const btn=$("deletePlanDateBtn");btn.disabled=true;
+ try{
+  const {error}=await db.from("material_production_plans").delete().eq("plan_date",workDate);
+  if(error)throw new Error(error.message);
+  notify("Đã xóa PLAN ngày "+workDate+". Bây giờ bạn có thể Import Excel để nạp kế hoạch mới.");
+  await loadAll();
+ }catch(error){notify("Không xóa được PLAN: "+(error?.message||String(error)),true);}
+ finally{updatePermissionControls();}
+};
 $("search").oninput=()=>{currentPage=1;render()};
 $("areaFilter").onchange=()=>{currentPage=1;render()};
 $("typeFilter").onchange=()=>{currentPage=1;render()};
