@@ -224,7 +224,7 @@ const typeOptions=["OK","NG","TP SX","TP WIP","IQC","UPK"];
 function typeOptionsForArea(area){
  const iqcSupportedTypes=["OK","Đầu Chuyền","NG","TP SX","TP WIP","IQC"];
  if(area==="REAR")return iqcSupportedTypes;
- if(area==="IQC")return [...new Set([...iqcSupportedTypes,...transactions.filter(t=>t.area==="IQC").map(t=>t.item_type).filter(Boolean)])];
+ if(area==="IQC")return ["OK","Đầu Chuyền","NG"];
  if(area==="THÀNH PHẨM")return ["TP SX","TP WIP"];
  // Quy tắc mới: WD và RMA chỉ cho phép tạo giao dịch loại NG.
  if(area==="WD"||area==="RMA")return ["NG"];
@@ -474,7 +474,7 @@ function stockSummary(){
 }
 function areaStockSummary(tab){
  const area=tabInfo[tab]?.area;if(!area)return [];
- const grouped=new Map(),cm=codeMap(),mm=modelMap(),types=tab==="REAR"?["OK","Đầu Chuyền"]:typeDisplayOptionsForArea(area);
+ const grouped=new Map(),cm=codeMap(),mm=modelMap(),types=tab==="REAR"?["OK","Đầu Chuyền"]:(tab==="IQC"?[...new Set(transactions.filter(t=>t.area===area&&t.item_type).map(t=>t.item_type))]:typeDisplayOptionsForArea(area));
  transactions.filter(t=>t.area===area&&types.includes(t.item_type)&&t.transfer_status!=="pending").forEach(t=>{
   if(!grouped.has(t.code))grouped.set(t.code,{model:mm.get(t.code)||"",code:t.code,description:cm.get(t.code)||"",byType:Object.fromEntries(types.map(x=>[x,0])),total:0});
   const row=grouped.get(t.code);row.byType[t.item_type]=(row.byType[t.item_type]||0)+signed(t);row.total+=signed(t);
@@ -556,7 +556,7 @@ function render(){
  }else if(currentTab==="IQC"&&iqcSubTab==="TON"){
   headers=["Model","Code","Des","Tồn"];
   data=areaStockSummary("IQC").filter(r=>(!q||String(r.model||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)));
-  $("footHint").textContent="Tồn thực tế IQC; chỉ tính giao dịch đã xác nhận và các giao dịch nhập/xuất đã hoàn tất.";
+  $("footHint").textContent="Tồn IQC tổng hợp theo Code, không phân loại theo Loại; chỉ tính giao dịch đã xác nhận và các giao dịch nhập/xuất đã hoàn tất.";
  }else if(currentTab==="IQC"&&iqcSubTab==="LICH_SU"){
   headers=["Ngày giờ","Code","Tình trạng","Q'ty","Loại","Remark","Trạng thái","SL xác nhận","Người xác nhận","Thời gian xác nhận"];
   // Lịch sử IQC đọc trực tiếp các dòng thuộc IQC, không phụ thuộc có transfer_ref hay đã xác nhận đủ cả cặp hay chưa.
@@ -796,7 +796,7 @@ function openTx(row=null,restoreDraft=true){
  autocompleteField("Code","code",row?.code||"","code")+
  (showTotal?autocompleteField("Code tổng","code_total",row?.code_total||"","total"):"")+
  field("Q'ty","qty","number",row?.qty??(area==="IQC"?"":1),area!=="IQC")+
- field("Loại","item_type","text",row?.item_type||(area==="IQC"?"":typeOptionsForArea(area)[0]),area!=="IQC",area==="IQC"?["",...typeOptionsForArea(area)]:typeOptionsForArea(area))+
+ field("Loại","item_type","text",row?.item_type||(area==="IQC"?"":typeOptionsForArea(area)[0]),area!=="IQC",area==="IQC"?["",...typeOptionsForArea(area),...(row?.item_type&&!typeOptionsForArea(area).includes(row.item_type)?[row.item_type]:[])]:typeOptionsForArea(area))+
  field("Tình trạng","movement","text",row?.movement||(area==="IQC"?"":(typeof can==="function"&&!can(currentTab,"in")&&can(currentTab,"out")?"Xuất":"Nhập")),area!=="IQC",area==="IQC"?["","Nhập","Xuất"]:(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
  (area==="RMA"?"":(area==="REAR"?`<div class="field"><label>Mục đích (bắt buộc)</label><input name="remark" list="rearRemarkOptions" value="${esc(row?.remark||"")}" required placeholder="Chọn trong danh sách hoặc nhập nội dung khác"><datalist id="rearRemarkOptions">${REAR_REMARK_OPTIONS.map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>`:area==="IQC"?field("Mục Đích","remark","select",row?.remark||"",true,["Nhận MM ILSUNG","Xuất MM ILSUNG","RMA"]):field("Remark","remark","text",row?.remark||"",false)))+
  (area==="RMA"?field("Vendor","vendor","text",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Mục Đích","remark","text",row?.remark||RMA_PURPOSE_OPTIONS[0],false,[...new Set([...RMA_PURPOSE_OPTIONS,...(row?.remark&&!RMA_PURPOSE_OPTIONS.includes(row.remark)?[row.remark]:[])])]):"")+
