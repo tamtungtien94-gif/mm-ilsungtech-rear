@@ -296,7 +296,7 @@ function signed(t){const qty=(t.movement==="Nhập"&&t.transfer_ref&&t.confirmed
 // Các khu vực khác tiếp tục kiểm tra tồn theo đúng Loại.
 function availableStock(area,code,itemType,excludeId=null){
  return transactions.filter(t=>t.area===area&&String(t.code||"").toUpperCase()===String(code||"").toUpperCase()&&(area==="IQC"||t.item_type===itemType)&&t.id!==excludeId&&(t.transfer_status!=="pending"||t.movement==="Xuất")).reduce((sum,t)=>sum+signed(t),0);
-} function codeMap()
+}
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
 function modelMap(){return new Map(codes.map(c=>[c.code,c.model||""]))}
 let activeAppUserId=null,appLoadPromise=null,appGeneration=0;
