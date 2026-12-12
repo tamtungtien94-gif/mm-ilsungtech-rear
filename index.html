@@ -702,8 +702,8 @@ function renderHandoverPanel(){
  const body=$("handoverBody"),confirmedBody=$("confirmedHandoverBody"),confirmedWrap=$("confirmedHandoverWrap");
  const panelTitle=panel.querySelector("h3"),panelHint=panel.querySelector(".hint"),panelBadge=panel.querySelector(".badge");
  const area=tabInfo[currentTab]?.area||currentTab;
- panelTitle.textContent=currentTab==="RMA"?"GIAO NHẬN IQC → RMA":(currentTab==="IQC"?"GIAO NHẬN REAR ↔ IQC":"GIAO NHẬN REAR ↔ IQC");
- panelHint.textContent="Tất cả tài khoản đang hoạt động có quyền Xem tab liên quan đều thấy phiếu chờ, không phụ thuộc người tạo hoặc tài khoản nhận. Có quyền Xem là được CF; xác nhận xong phiếu chuyển xuống Thông tin giao nhận.";
+ panelTitle.textContent=currentTab==="RMA"?"GIAO NHẬN IQC ↔ RMA":(currentTab==="IQC"?"GIAO NHẬN REAR ↔ IQC":"GIAO NHẬN REAR ↔ IQC");
+ panelHint.textContent="Hiển thị cả phiếu Xuất và Nhập chưa CF của khu vực này. Tất cả tài khoản đang hoạt động có quyền Xem khu vực nhận đều thấy phiếu; chỉ khu vực nhận mới có nút CF. CF xong, phiếu chuyển xuống Thông tin giao nhận đã xác nhận.";
  const normArea=v=>String(v||"").trim().toUpperCase();
  const normMovement=v=>String(v||"").trim().toLocaleLowerCase("vi");
  const localRows=transactions.filter(t=>t.transfer_ref&&normArea(t.area)===normArea(area));
@@ -725,7 +725,9 @@ function renderHandoverPanel(){
   const isIncomingByMovement=normArea(t.area)===normArea(area)&&normMovement(t.movement)==="nhập";
   const receiver=!!receiverArea&&(isIncomingByDirection||isIncomingByMovement);
   // A transfer is considered complete only when both linked records are no longer pending.
-  const pending=receiver && String(t.transfer_status||"").trim().toLowerCase()==="pending";
+  // Giao nhận hiển thị cả phiếu Xuất và Nhập của khu vực hiện tại khi còn pending.
+  // Chỉ khu vực nhận mới có nút CF.
+  const pending=linked.some(x=>String(x.transfer_status||"").trim().toLowerCase()==="pending");
   const confirmedBy=t.confirmed_by_name||peer?.confirmed_by_name||"";
   const confirmedAt=t.confirmed_at||peer?.confirmed_at||"";
   const confirmedQty=(t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?t.confirmed_qty:peer?.confirmed_qty;
@@ -742,8 +744,8 @@ function renderHandoverPanel(){
  panelBadge.textContent=pendingRows.length?`Chờ xác nhận: ${pendingRows.length}`:"Không có phiếu chờ";
  if(!pendingRows.length)body.innerHTML=`<tr><td class="empty" colspan="7">Không có giao dịch đang chờ xác nhận tại ${esc(area)}</td></tr>`;
  else body.innerHTML=pendingRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td><span class="badge out">Chờ ${esc(r.direction.split(" → ")[1])} xác nhận</span></td><td>${r.action}</td></tr>`).join("");
- if(confirmedWrap)confirmedWrap.classList.toggle("hidden",currentTab!=="REAR");
- if(confirmedBody&&currentTab==="REAR"){
+ if(confirmedWrap)confirmedWrap.classList.toggle("hidden",!["REAR","RMA"].includes(currentTab));
+ if(confirmedBody&&["REAR","RMA"].includes(currentTab)){
   if(!confirmedRows.length)confirmedBody.innerHTML=`<tr><td class="empty" colspan="8">Chưa có giao dịch nào được xác nhận</td></tr>`;
   else confirmedBody.innerHTML=confirmedRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td class="num">${r.confirmedQty!==null&&r.confirmedQty!==undefined?fmt(r.confirmedQty):"—"}</td><td>${esc(r.confirmedBy||"—")}</td><td>${esc(r.confirmedAt?formatDateTime(r.confirmedAt):"—")}</td></tr>`).join("");
  }
