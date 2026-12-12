@@ -311,12 +311,14 @@ function mergeTransactionRows(rows){
  rebuildTransferIndex();render();
 }
 async function insertTransferPair(rows){
- // Do not request RETURNING rows for cross-area transfers. INSERT permission
- // may allow both rows while SELECT RLS intentionally exposes only one area.
- // A .select("*") here asks PostgREST to return both areas and can fail RLS.
- const {error}=await db.from("stock_transactions").insert(rows);
+ // Gán ID và created_at ngay trên client để cập nhật giao diện tức thì,
+ // không cần SELECT lại toàn bộ lịch sử sau khi INSERT.
+ const now=new Date().toISOString();
+ const prepared=rows.map(row=>({...row,id:row.id||crypto.randomUUID(),created_at:row.created_at||now}));
+ // Không dùng RETURNING cho giao dịch liên khu vực để tránh vướng SELECT RLS.
+ const {error}=await db.from("stock_transactions").insert(prepared);
  if(error)throw error;
- return [];
+ return prepared;
 }
 async function reloadTransferRef(ref){
  const {data,error}=await db.from("stock_transactions").select("*").eq("transfer_ref",ref);
@@ -964,11 +966,14 @@ async function saveForm(e){
    const rmaRow={...v,area:"RMA",movement:"Nhập",remark:"Nhận từ IQC",created_by:session.user.id,created_by_name:actorDisplayName,transfer_ref:transferRef,transfer_status:"pending"};
    try{savedTransferRows=await insertTransferPair([iqcRow,rmaRow]);result={error:null};}catch(err){result={error:err};}
   }else{
-   v.created_by=session.user.id;v.created_by_name=actorDisplayName;result=await db.from("stock_transactions").insert(v);
+   v.created_by=session.user.id;v.created_by_name=actorDisplayName;
+   v.id=v.id||crypto.randomUUID();v.created_at=v.created_at||new Date().toISOString();
+   result=await db.from("stock_transactions").insert(v);
+   if(!result.error)result.localRows=[v];
   }
  }
  if(result.error){notify(result.error.message,true);return}
- if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area,savedDate=v.trans_date;clearTxDraft(savedArea);editId=null;resetTxFormAfterSave(savedArea,savedDate);}notify("Đã lưu dữ liệu. Biểu mẫu đã được làm trống, giữ lại Ngày.");if(savedTransferRef){if(!savedTransferRows?.length)await reloadTransferRef(savedTransferRef);}else if(result?.data?.length){mergeTransactionRows(result.data);}else{await reloadTransactions();}
+ if(e.target.id==="dataForm")closeModal();else{const savedArea=v.area,savedDate=v.trans_date;clearTxDraft(savedArea);editId=null;resetTxFormAfterSave(savedArea,savedDate);}notify("Đã lưu dữ liệu. Biểu mẫu đã được làm trống, giữ lại Ngày.");if(savedTransferRef){if(savedTransferRows?.length)mergeTransactionRows(savedTransferRows);else await reloadTransferRef(savedTransferRef);}else if(result?.data?.length){mergeTransactionRows(result.data);}else if(result?.localRows?.length){mergeTransactionRows(result.localRows);}
 };
 function templateRows(){
  if(currentTab==="KHOACH")return {name:"Mau_KE_HOACH",headers:["Line ấn định","Plan date","Line GMES","Model","Master date","Model Code","Số PO","Plan Q'ty","Thị trường","Plan Start","Time hoàn thành PO","Time input muộn nhất","Ghi chú Planner","Mã Kit","Loại PO"],rows:[["LINE-A","2026-12-09","LINE-A","S958","2026-12-09","CT001","PO001",100,"Domestic","08:00","20:00","19:00","Ghi chú kế hoạch","KIT001","MP"]]};
@@ -1187,10 +1192,12 @@ async function importExcel(file){
     running.set(key,current+row.qty);
    }
   }
-  const {error}=await db.from("stock_transactions").insert(batch);
+  const importTime=new Date().toISOString();
+  const preparedBatch=batch.map(row=>({...row,id:row.id||crypto.randomUUID(),created_at:row.created_at||importTime}));
+  const {error}=await db.from("stock_transactions").insert(preparedBatch);
   if(error) throw new Error("Supabase không lưu được giao dịch: "+error.message);
-  notify("Đã import thành công "+batch.length+" giao dịch "+area+".");
-  await loadAll();
+  mergeTransactionRows(preparedBatch);
+  notify("Đã import thành công "+preparedBatch.length+" giao dịch "+area+".");
  }catch(error){
   notify(error?.message||String(error),true);
  }finally{
