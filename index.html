@@ -548,7 +548,7 @@ function render(){
  }else if(currentTab==="KHOACH"){
   headers=["Plan Date","Mã Kit","Số PO","Loại PO","Model","Model Code","Plan Q'ty","Ghi chú Planner"];
   data=plansForSelectedDate().filter(r=>!q||[planDateOf(r),r.kit_code,r.po_number,r.po_type,r.model,r.model_code,r.planner_note].some(v=>String(v??"").toLowerCase().includes(q)));
-  $("footHint").textContent="Import chỉ thay mới toàn bộ PLAN của ngày làm việc hiện tại ("+today()+"). Kế hoạch các ngày trước được khóa; các dòng Excel được giữ nguyên, không cộng dồn Plan Qty.";
+  $("footHint").textContent="Import thay mới toàn bộ PLAN của một ngày bất kỳ theo Plan Date trong Excel; các dòng Excel được giữ nguyên, không cộng dồn Plan Qty.";
  }else if(currentTab==="CODE"){
   headers=["Code tổng","Code","Des","MODEL","Ngày tạo","Thao tác"];data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(total=>({...r,code_total:total,code_totals:totals}))}).filter(r=>!q||String(r.code_total||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||String(r.description||"").toLowerCase().includes(q)||String(r.model||"").toLowerCase().includes(q));
   $("footHint").textContent="Nhập danh mục Code trước khi nhập giao dịch kho.";
@@ -1030,17 +1030,17 @@ async function importExcel(file){
    const errors=[];for(const r of rows){if(!r.plan_date)errors.push(`Dòng ${r.rowNo}: thiếu Plan Date.`);if(!r.po_number)errors.push(`Dòng ${r.rowNo}: thiếu Số PO.`);if(!r.model_code)errors.push(`Dòng ${r.rowNo}: thiếu Model Code.`);if(!Number.isFinite(r.plan_qty))errors.push(`Dòng ${r.rowNo}: Plan Q'ty phải là số hợp lệ (cho phép số âm).`);if(r.produced_qty!==null&&(!Number.isFinite(r.produced_qty)||r.produced_qty<0))errors.push(`Dòng ${r.rowNo}: Đã SX phải là số không âm.`);if(r.remain_qty!==null&&(!Number.isFinite(r.remain_qty)||r.remain_qty<0))errors.push(`Dòng ${r.rowNo}: Remain phải là số không âm.`);}
    if(errors.length)throw new Error("Excel KẾ HOẠCH có lỗi, chưa cập nhật dữ liệu.\n"+errors.slice(0,20).join("\n"));
    if(!rows.length)throw new Error("Không tìm thấy dữ liệu KẾ HOẠCH trong file Excel.");
-   const workDate=today();
    const importDates=[...new Set(rows.map(r=>r.plan_date))];
-   if(importDates.some(d=>d<workDate))throw new Error("Không thể cập nhật kế hoạch của ngày trước ngày làm việc hiện tại ("+workDate+").");
-   if(importDates.some(d=>d!==workDate))throw new Error("Chỉ được cập nhật PLAN của ngày làm việc hiện tại: "+workDate+". Hãy lọc file Excel theo đúng Plan Date.");
+   if(importDates.length!==1)throw new Error("Mỗi lần import chỉ được chứa một Plan Date. File hiện có "+importDates.length+" ngày: "+importDates.join(", ")+". Hãy tách file theo từng ngày.");
+   const targetDate=importDates[0];
    const payload=rows.map(({rowNo,...r})=>r);
-   // Xóa toàn bộ kế hoạch của đúng ngày hiện tại rồi nạp lại nguyên từng dòng từ Excel.
-   const {error:deleteError}=await db.from("material_production_plans").delete().eq("plan_date",workDate);
-   if(deleteError)throw new Error("Không thể xóa PLAN ngày hiện tại; chưa import dữ liệu mới: "+deleteError.message);
+   if(!confirm("Xác nhận cập nhật PLAN ngày "+targetDate+"? Toàn bộ PLAN cũ của ngày này sẽ được thay bằng "+payload.length+" dòng trong Excel. Các ngày khác được giữ nguyên."))throw new Error("Đã hủy cập nhật PLAN ngày "+targetDate+".");
+   // Thay mới duy nhất ngày có trong file; giữ nguyên toàn bộ ngày khác.
+   const {error:deleteError}=await db.from("material_production_plans").delete().eq("plan_date",targetDate);
+   if(deleteError)throw new Error("Không thể xóa PLAN ngày "+targetDate+"; chưa import dữ liệu mới: "+deleteError.message);
    const {error:insertError}=await db.from("material_production_plans").insert(payload);
-   if(insertError)throw new Error("Import PLAN ngày hiện tại thất bại: "+insertError.message+". Dữ liệu PLAN ngày này đã được xóa; hãy kiểm tra lỗi và import lại file Excel. Các tab khác không bị ảnh hưởng.");
-   notify("Đã thay mới hoàn toàn "+rows.length+" dòng PLAN ngày "+workDate+"; bỏ qua "+excludedUPL+" dòng có Số PO bắt đầu UPL.");await loadAll();return;
+   if(insertError)throw new Error("Import PLAN ngày "+targetDate+" thất bại: "+insertError.message+". PLAN cũ của ngày này đã được xóa; hãy sửa lỗi rồi import lại file Excel. Các ngày khác và tab khác không bị ảnh hưởng.");
+   notify("Đã thay mới hoàn toàn "+rows.length+" dòng PLAN ngày "+targetDate+"; bỏ qua "+excludedUPL+" dòng có Số PO bắt đầu UPL.");await loadAll();selectedPlanDate=targetDate;refreshPlanDateFilter();render();return;
   }
 
   if(currentTab==="CODE"){
@@ -1336,11 +1336,10 @@ function updatePermissionControls(){
  const tab=currentTab,areaTab=["REAR","IQC","FG","WD","RMA"].includes(tab);
  const deletePlanBtn=$("deletePlanDateBtn");
  if(deletePlanBtn){
-  const workDate=today();
-  const canDeleteCurrent=tab==="KHOACH"&&can("KHOACH","add")&&selectedPlanDate===workDate;
+  const canDeleteSelected=tab==="KHOACH"&&can("KHOACH","add")&&!!selectedPlanDate&&selectedPlanDate!=="__ALL__";
   deletePlanBtn.classList.toggle("hidden",tab!=="KHOACH");
-  deletePlanBtn.disabled=!canDeleteCurrent;
-  deletePlanBtn.title=canDeleteCurrent?"Xóa toàn bộ PLAN của ngày đang làm việc trước khi import lại":"Chỉ được xóa PLAN của ngày làm việc hiện tại; hãy chọn đúng ngày.";
+  deletePlanBtn.disabled=!canDeleteSelected;
+  deletePlanBtn.title=canDeleteSelected?"Xóa toàn bộ PLAN của ngày đang chọn":"Chọn một ngày PLAN cụ thể để xóa.";
  }
 
  const canAdd=tab==="CODE"?can("CODE","add"):(tab==="KHOACH"?false:(areaTab&&(can(tab,"in")||can(tab,"out"))));
@@ -1482,17 +1481,17 @@ $("cancelBtn").onclick=closeModal;$("modal").onclick=e=>{if(e.target===$("modal"
 $("clearEntryBtn").onclick=()=>{clearTxDraft(tabInfo[currentTab].area);openTx(null,false);notify("Đã xóa bản nháp nhập liệu.")};
 $("refreshBtn").onclick=loadAll;
 $("deletePlanDateBtn").onclick=async()=>{
- const workDate=today();
+ const targetDate=selectedPlanDate;
  if(currentTab!=="KHOACH"||!can("KHOACH","add")){notify("Bạn không có quyền xóa PLAN.",true);return;}
- if(selectedPlanDate!==workDate){notify("Chỉ được xóa PLAN của ngày làm việc hiện tại ("+workDate+"). Hãy chọn đúng ngày.",true);return;}
- const count=productionPlans.filter(r=>planDateOf(r)===workDate).length;
- if(!count){notify("Không có PLAN ngày "+workDate+" để xóa.");return;}
- if(!confirm("Xác nhận xóa toàn bộ "+count+" dòng PLAN ngày "+workDate+"? Dữ liệu ngày trước sẽ được giữ nguyên."))return;
+ if(!targetDate||targetDate==="__ALL__"){notify("Hãy chọn một ngày PLAN cụ thể trước khi xóa.",true);return;}
+ const count=productionPlans.filter(r=>planDateOf(r)===targetDate).length;
+ if(!count){notify("Không có PLAN ngày "+targetDate+" để xóa.");return;}
+ if(!confirm("Xác nhận xóa toàn bộ "+count+" dòng PLAN ngày "+targetDate+"? Các ngày khác sẽ được giữ nguyên."))return;
  const btn=$("deletePlanDateBtn");btn.disabled=true;
  try{
-  const {error}=await db.from("material_production_plans").delete().eq("plan_date",workDate);
+  const {error}=await db.from("material_production_plans").delete().eq("plan_date",targetDate);
   if(error)throw new Error(error.message);
-  notify("Đã xóa PLAN ngày "+workDate+". Bây giờ bạn có thể Import Excel để nạp kế hoạch mới.");
+  notify("Đã xóa PLAN ngày "+targetDate+". Các ngày khác được giữ nguyên.");
   await loadAll();
  }catch(error){notify("Không xóa được PLAN: "+(error?.message||String(error)),true);}
  finally{updatePermissionControls();}
