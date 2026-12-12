@@ -708,9 +708,11 @@ async function confirmRearReceipt(id){
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại REAR (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận REAR nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng giao; tồn REAR cộng theo số lượng thực nhận."))return;
- const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("id",row.id).eq("area","REAR").eq("transfer_status","pending").select("*");
+ const {data,error}=await db.rpc("mm_confirm_pending_transfer",{p_transaction_id:row.id,p_confirmed_qty:confirmedQty});
  if(error){notify("Không xác nhận được giao nhận REAR: "+error.message,true);return;}
- notify("REAR đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");if(!data||data.length===0){notify("Không cập nhật được phiếu nhận. Hãy tải lại dữ liệu và kiểm tra quyền Xem của khu vực nhận.",true);await reloadTransactions();return;}mergeTransactionRows(data);
+ const updated=Array.isArray(data)?data:(data?[data]:[]);
+ if(!updated.length){notify("Phiếu không còn chờ xác nhận hoặc tài khoản không có quyền Xem REAR.",true);await reloadTransactions();return;}
+ notify("REAR đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");mergeTransactionRows(updated);
 }
 async function confirmRmaReceipt(id){
  if(!can("RMA","view")){notify("Bạn chưa được cấp quyền RMA → Xem để xác nhận giao nhận.",true);return;}
@@ -718,9 +720,11 @@ async function confirmRmaReceipt(id){
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại RMA (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận RMA nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn IQC trừ theo số lượng giao; tồn RMA cộng theo số lượng thực nhận."))return;
- const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("id",row.id).eq("area","RMA").eq("transfer_status","pending").select("*");
+ const {data,error}=await db.rpc("mm_confirm_pending_transfer",{p_transaction_id:row.id,p_confirmed_qty:confirmedQty});
  if(error){notify("Không xác nhận được giao nhận RMA: "+error.message,true);return;}
- notify("RMA đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");if(!data||data.length===0){notify("Không cập nhật được phiếu nhận. Hãy tải lại dữ liệu và kiểm tra quyền Xem của khu vực nhận.",true);await reloadTransactions();return;}mergeTransactionRows(data);
+ const updated=Array.isArray(data)?data:(data?[data]:[]);
+ if(!updated.length){notify("Phiếu không còn chờ xác nhận hoặc tài khoản không có quyền Xem RMA.",true);await reloadTransactions();return;}
+ notify("RMA đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");mergeTransactionRows(updated);
 }
 async function confirmIqcReceipt(id){
  if(!can("IQC","view")){notify("Bạn chưa được cấp quyền IQC → Xem để xác nhận giao nhận.",true);return;}
