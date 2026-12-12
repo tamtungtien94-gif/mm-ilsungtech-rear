@@ -741,10 +741,10 @@ function renderHandoverPanel(){
    else if(normArea(area)==="RMA")action=`<button type="button" data-confirm-rma="${esc(receiveId)}" ${can("RMA","view")?"":"disabled title=\"Cần quyền RMA → Xem\""}>CF nhận</button>`;
    else if(normArea(area)==="IQC")action=`<button type="button" data-confirm-iqc="${esc(receiveId)}" ${can("IQC","view")?"":"disabled title=\"Cần quyền IQC → Xem\""}>CF nhận</button>`;
   }
-  return {id:t.id,date:t.created_at||t.trans_date,confirmedAt,code:t.code,qty:t.qty,confirmedQty,direction,pending,receiver,action,confirmedBy};
+  return {id:t.id,date:t.created_at||t.trans_date,confirmedAt,code:t.code,qty:t.qty,confirmedQty,direction,pending,status:String(receiverRow?.transfer_status||sender?.transfer_status||t.transfer_status||"").trim().toLowerCase(),receiver,action,confirmedBy};
  }).filter(r=>r&&r.direction.includes(" → ")&&r.direction.split(" → ").every(Boolean));
  const pendingRows=rows.filter(r=>r.pending).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
- const confirmedRows=rows.filter(r=>!r.pending).sort((a,b)=>String(b.confirmedAt||b.date||"").localeCompare(String(a.confirmedAt||a.date||"")));
+ const confirmedRows=rows.filter(r=>r.status==="confirmed").sort((a,b)=>String(b.confirmedAt||b.date||"").localeCompare(String(a.confirmedAt||a.date||"")));
  panelBadge.textContent=pendingRows.length?`Chờ xác nhận: ${pendingRows.length}`:"Không có phiếu chờ";
  if(!pendingRows.length)body.innerHTML=`<tr><td class="empty" colspan="7">Không có giao dịch đang chờ xác nhận tại ${esc(area)}</td></tr>`;
  else body.innerHTML=pendingRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td><span class="badge out">Chờ ${esc(r.direction.split(" → ")[1])} xác nhận</span></td><td>${r.action}</td></tr>`).join("");
@@ -759,8 +759,8 @@ function renderHandoverPanel(){
 }
 async function confirmRearReceipt(id){
  if(!can("REAR","view")){notify("Bạn chưa được cấp quyền REAR → Xem để xác nhận giao nhận.",true);return;}
- const row=transactions.find(t=>String(t.id)===String(id)&&t.area==="REAR"&&t.transfer_ref);
- if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
+ const row=transactions.find(t=>String(t.id)===String(id)&&String(t.area||"").trim().toUpperCase()==="REAR"&&t.transfer_ref);
+ if(!row||String(row.transfer_status||"").trim().toLowerCase()!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại REAR (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận REAR nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng giao; tồn REAR cộng theo số lượng thực nhận."))return;
  const {data,error}=await db.rpc("mm_confirm_pending_transfer",{p_transaction_id:row.id,p_confirmed_qty:confirmedQty});
@@ -771,8 +771,8 @@ async function confirmRearReceipt(id){
 }
 async function confirmRmaReceipt(id){
  if(!can("RMA","view")){notify("Bạn chưa được cấp quyền RMA → Xem để xác nhận giao nhận.",true);return;}
- const row=transactions.find(t=>String(t.id)===String(id)&&t.area==="RMA"&&t.transfer_ref);
- if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
+ const row=transactions.find(t=>String(t.id)===String(id)&&String(t.area||"").trim().toUpperCase()==="RMA"&&t.transfer_ref);
+ if(!row||String(row.transfer_status||"").trim().toLowerCase()!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại RMA (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận RMA nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn IQC trừ theo số lượng giao; tồn RMA cộng theo số lượng thực nhận."))return;
  const {data,error}=await db.rpc("mm_confirm_pending_transfer",{p_transaction_id:row.id,p_confirmed_qty:confirmedQty});
@@ -783,8 +783,8 @@ async function confirmRmaReceipt(id){
 }
 async function confirmIqcReceipt(id){
  if(!can("IQC","view")){notify("Bạn chưa được cấp quyền IQC → Xem để xác nhận giao nhận.",true);return;}
- const row=transactions.find(t=>String(t.id)===String(id)&&t.area==="IQC"&&t.transfer_ref);
- if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
+ const row=transactions.find(t=>String(t.id)===String(id)&&String(t.area||"").trim().toUpperCase()==="IQC"&&t.transfer_ref);
+ if(!row||String(row.transfer_status||"").trim().toLowerCase()!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại IQC (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận IQC nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng giao; tồn IQC cộng theo số lượng thực nhận."))return;
  const {data,error}=await db.rpc("mm_confirm_pending_transfer",{p_transaction_id:row.id,p_confirmed_qty:confirmedQty});
