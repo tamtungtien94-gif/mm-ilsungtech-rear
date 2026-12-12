@@ -1,0 +1,1 @@
+FIX27: cap nhat phan xu ly giao nhan/xac nhan chuyen REAR <-> IQC. Trong goi cap nhat toi gian nay, chi index.html khac ban FIX26 va can thay tren GitHub.

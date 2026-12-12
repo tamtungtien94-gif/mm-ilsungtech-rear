@@ -1,0 +1,13 @@
+HUONG DAN CAP NHAT FIX27 - CHI FILE CAN THAY
+
+Trong goi nay chi co 1 file can cap nhat len GitHub: index.html.
+
+Cach lam:
+1. Sao luu index.html cu tren GitHub truoc khi thay.
+2. Giai nen ZIP nay.
+3. Mo repository mm-ilsungtech-rear, vao thu muc goc dang chua index.html.
+4. Upload file index.html trong ZIP nay va chon Commit changes de ghi de file cu.
+5. Cho GitHub Pages cap nhat, mo website va nhan Ctrl+F5.
+
+Khong thay doi cac file SQL, Supabase, tai khoan, BOM hoac du lieu.
+Khong upload cac README/CHANGELOG cu cua cac ban FIX truoc.
