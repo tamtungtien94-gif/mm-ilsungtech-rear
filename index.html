@@ -662,23 +662,21 @@ function renderHandoverPanel(){
   const senderArea=sender?.area||((normMovement(t.movement)==="xuất")?t.area:peer?.area)||"";
   const receiverArea=receiverRow?.area||((normMovement(t.movement)==="nhập")?t.area:peer?.area)||"";
   const direction=`${senderArea} → ${receiverArea}`;
-  // Determine the receiving group from the transfer direction as well as the row movement.
-  // This keeps REAR actionable even if legacy rows have inconsistent movement metadata.
-  const isIncomingByDirection=normArea(receiverArea)===normArea(area);
-  const isIncomingByMovement=normArea(t.area)===normArea(area)&&normMovement(t.movement)==="nhập";
-  const receiver=!!receiverArea&&(isIncomingByDirection||isIncomingByMovement);
-  // A transfer is considered complete only when both linked records are no longer pending.
-  const pending=receiver && String(t.transfer_status||"").trim().toLowerCase()==="pending";
-  const confirmedBy=t.confirmed_by_name||peer?.confirmed_by_name||"";
-  const confirmedAt=t.confirmed_at||peer?.confirmed_at||"";
-  const confirmedQty=(t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?t.confirmed_qty:peer?.confirmed_qty;
+  // Trạng thái chờ/đã xác nhận phải lấy từ dòng NHẬP của nhóm nhận,
+  // không lấy từ dòng XUẤT REAR. Tránh phiếu chưa CF bị đưa nhầm xuống lịch sử đã xác nhận.
+  const isReceiverForCurrentArea=!!receiverArea&&normArea(receiverArea)===normArea(area);
+  const receiverStatus=String(receiverRow?.transfer_status||"").trim().toLowerCase();
+  const pending=!!receiverRow&&(receiverStatus==="pending"||(receiverStatus!=="confirmed"&&!receiverRow.confirmed_at));
+  const confirmedBy=receiverRow?.confirmed_by_name||receiverRow?.confirmed_by||"";
+  const confirmedAt=receiverRow?.confirmed_at||"";
+  const confirmedQty=receiverRow?.confirmed_qty;
   let action="—";
-  if(receiver&&pending&&(normArea(area)===normArea(receiverArea)||isIncomingByMovement)){
-   if(normArea(area)==="REAR")action=`<button type="button" data-confirm-rear="${esc(t.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>CF nhận</button>`;
-   else if(normArea(area)==="RMA")action=`<button type="button" data-confirm-rma="${esc(t.id)}" ${can("RMA","edit")?"":"disabled title=\"Cần quyền RMA → Sửa\""}>CF nhận</button>`;
-   else if(normArea(area)==="IQC")action=`<button type="button" data-confirm-iqc="${esc(t.id)}" ${can("IQC","edit")?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`;
+  if(isReceiverForCurrentArea&&pending){
+   if(normArea(area)==="REAR")action=`<button type="button" data-confirm-rear="${esc(receiverRow.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>CF nhận</button>`;
+   else if(normArea(area)==="RMA")action=`<button type="button" data-confirm-rma="${esc(receiverRow.id)}" ${can("RMA","edit")?"":"disabled title=\"Cần quyền RMA → Sửa\""}>CF nhận</button>`;
+   else if(normArea(area)==="IQC")action=`<button type="button" data-confirm-iqc="${esc(receiverRow.id)}" ${can("IQC","edit")?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`;
   }
-  return {id:t.id,date:t.created_at||t.trans_date,confirmedAt,code:t.code,qty:t.qty,confirmedQty,direction,pending,receiver,action,confirmedBy};
+  return {id:receiverRow?.id||t.id,date:sender?.created_at||sender?.trans_date||t.created_at||t.trans_date,confirmedAt,code:t.code,qty:sender?.qty??t.qty,confirmedQty,direction,pending,receiver:isReceiverForCurrentArea,action,confirmedBy};
  }).filter(r=>r&&r.direction.includes(" → ")&&r.direction.split(" → ").every(Boolean));
  const pendingRows=rows.filter(r=>r.pending).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
  const confirmedRows=rows.filter(r=>!r.pending).sort((a,b)=>String(b.confirmedAt||b.date||"").localeCompare(String(a.confirmedAt||a.date||"")));
