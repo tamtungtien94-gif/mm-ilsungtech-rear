@@ -381,10 +381,11 @@ function showLogin(){
  $("app").classList.add("hidden");$("loginBox").classList.remove("hidden");$("userState").textContent="Chưa đăng nhập";
  document.querySelectorAll('.tab[data-tab]').forEach(b=>{if(b.dataset.tab!=="ACCOUNTS")b.classList.add("hidden");});
 }
-async function fetchAllRows(table,columns,orders){
+async function fetchAllRows(table,columns,orders,filterQuery){
  const pageSize=1000,all=[];
  for(let offset=0;;offset+=pageSize){
   let query=db.from(table).select(columns);
+  if(typeof filterQuery==="function")query=filterQuery(query);
   for(const order of orders)query=query.order(order.column,{ascending:order.ascending??true});
   const {data,error}=await query.range(offset,offset+pageSize-1);
   if(error)throw error;
@@ -393,6 +394,19 @@ async function fetchAllRows(table,columns,orders){
  }
  return all;
 }
+// Chỉ đồng bộ dữ liệu của một ngày KẾ HOẠCH sau thao tác xóa/import.
+// Tránh gọi loadAll() vì hàm đó tải lại toàn bộ BOM, giao dịch kho, phân bổ và tài khoản.
+async function reloadPlanDateOnly(targetDate){
+ if(!targetDate||targetDate==="__ALL__")return;
+ const rows=await fetchAllRows("material_production_plans","*",[{column:"created_at",ascending:false}],q=>q.eq("plan_date",targetDate));
+ productionPlans=[...productionPlans.filter(r=>planDateOf(r)!==targetDate),...rows];
+ refreshPlanDateFilter();
+ selectedPlanDate=targetDate;
+ $("planDateFilter").value=targetDate;
+ currentPage=1;
+ render();
+}
+
 async function loadAll(expectedUid,expectedGeneration){
  hideNotify();
  const errors=[];
@@ -1058,7 +1072,10 @@ async function importExcel(file){
    if(deleteError)throw new Error("Không thể xóa PLAN ngày "+targetDate+"; chưa import dữ liệu mới: "+deleteError.message);
    const {error:insertError}=await db.from("material_production_plans").insert(payload);
    if(insertError)throw new Error("Import PLAN ngày "+targetDate+" thất bại: "+insertError.message+". PLAN cũ của ngày này đã được xóa; hãy sửa lỗi rồi import lại file Excel. Các ngày khác và tab khác không bị ảnh hưởng.");
-   notify("Đã thay mới hoàn toàn "+rows.length+" dòng PLAN ngày "+targetDate+", bao gồm tất cả PO UPL.");await loadAll();selectedPlanDate=targetDate;refreshPlanDateFilter();render();return;
+   // Cập nhật cache ngay từ file vừa import; không tải lại toàn bộ các bảng khác.
+   productionPlans=productionPlans.filter(r=>planDateOf(r)!==targetDate).concat(payload);
+   selectedPlanDate=targetDate;refreshPlanDateFilter();$("planDateFilter").value=targetDate;currentPage=1;render();
+   notify("Đã thay mới "+rows.length+" dòng PLAN ngày "+targetDate+". Các tab khác không cần tải lại.");return;
   }
 
   if(currentTab==="CODE"){
@@ -1497,7 +1514,18 @@ $("logoutBtn").onclick=()=>db.auth.signOut();
 $("addBtn").onclick=()=>currentTab==="CODE"?openCode():openTx();
 $("cancelBtn").onclick=closeModal;$("modal").onclick=e=>{if(e.target===$("modal"))closeModal()};
 $("clearEntryBtn").onclick=()=>{clearTxDraft(tabInfo[currentTab].area);openTx(null,false);notify("Đã xóa bản nháp nhập liệu.")};
-$("refreshBtn").onclick=loadAll;
+$("refreshBtn").onclick=async()=>{
+ const btn=$("refreshBtn");if(btn.disabled)return;btn.disabled=true;
+ try{
+  if(currentTab==="KHOACH"){
+   const date=selectedPlanDate;
+   if(date&&date!=="__ALL__")await reloadPlanDateOnly(date);
+   else {productionPlans=await fetchAllRows("material_production_plans","*",[{column:"created_at",ascending:false}]);refreshPlanDateFilter();render();}
+   notify("Đã làm mới dữ liệu KẾ HOẠCH.");
+  }else await loadAll();
+ }catch(error){notify("Làm mới thất bại: "+(error?.message||String(error)),true);}
+ finally{btn.disabled=false;}
+};
 $("deletePlanDateBtn").onclick=async()=>{
  const targetDate=selectedPlanDate;
  if(currentTab!=="KHOACH"||!can("KHOACH","add")){notify("Bạn không có quyền xóa PLAN.",true);return;}
@@ -1509,8 +1537,10 @@ $("deletePlanDateBtn").onclick=async()=>{
  try{
   const {error}=await db.from("material_production_plans").delete().eq("plan_date",targetDate);
   if(error)throw new Error(error.message);
-  notify("Đã xóa PLAN ngày "+targetDate+". Các ngày khác được giữ nguyên.");
-  await loadAll();
+  // Xóa khỏi cache tại chỗ, không gọi loadAll() để tránh tải lại toàn hệ thống.
+  productionPlans=productionPlans.filter(r=>planDateOf(r)!==targetDate);
+  refreshPlanDateFilter();currentPage=1;render();
+  notify("Đã xóa PLAN ngày "+targetDate+". Các ngày khác và các tab khác được giữ nguyên.");
  }catch(error){notify("Không xóa được PLAN: "+(error?.message||String(error)),true);}
  finally{updatePermissionControls();}
 };
