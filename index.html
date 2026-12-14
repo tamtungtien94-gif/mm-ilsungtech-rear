@@ -483,7 +483,12 @@ function stockSummary(){
  const cm=codeMap(),mm=modelMap(),map=new Map();
  transactions.filter(t=>t.transfer_status!=="pending").forEach(t=>{
   const key=t.code;if(!map.has(key))map.set(key,{model:mm.get(key)||"",code:key,description:cm.get(key)||"",REAR:0,IQC:0,FG:0,WD:0,RMA:0,total:0});
-  const row=map.get(key),a=t.area==="THÀNH PHẨM"?"FG":t.area;row[a]+=signed(t);row.total+=signed(t);
+  const row=map.get(key),a=t.area==="THÀNH PHẨM"?"FG":String(t.area||"").trim().toUpperCase();
+  // Tồn từng khu vực được tính riêng; Tổng tồn bằng tổng REAR + IQC + TP + WD + RMA.
+  if(["REAR","IQC","FG","WD","RMA"].includes(a)){
+   row[a]+=signed(t);
+   row.total+=signed(t);
+  }
  });
  return sortByModelAZ([...map.values()].filter(r=>r.total!==0||r.REAR!==0||r.IQC!==0||r.FG!==0||r.WD!==0||r.RMA!==0));
 }
@@ -538,7 +543,7 @@ function render(){
   const areaKey={REAR:"REAR",IQC:"IQC",TP:"FG",WD:"WD",RMA:"RMA"};
   headers=["MODEL","Code","Des",...(selectedArea?[selectedArea]:["REAR","IQC","TP","WD","RMA"]),"Tổng tồn"];
   data=stockSummary().filter(r=>(!selectedArea||r[areaKey[selectedArea]]!==0)&&(!q||String(r.model||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)));
-  $("footHint").textContent=selectedArea?`Đang hiển thị tồn riêng khu vực ${selectedArea}. Chọn “Tất cả khu vực” để xem tồn tổng hợp.`:"Đang hiển thị tồn của tất cả khu vực.";
+  $("footHint").textContent=selectedArea?`Đang hiển thị tồn riêng khu vực ${selectedArea}. Chọn “Tất cả khu vực” để xem tồn tổng hợp.`:"Tổng tồn = tồn REAR + tồn IQC + tồn TP + tồn WD + tồn RMA.";
  }else if(currentTab==="PLAN"){
   headers=["Plan date","Master date","Số PO","Mã Kit","Model Code","Rear","Q'ty","L1","L2","L3","Nợ","Thị trường","Loại PO","Ghi chú Planner","Xác nhận"];
   const rearModelMap=modelMap(),planRows=[];
