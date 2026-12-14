@@ -708,18 +708,42 @@ function renderHandoverPanel(){
  body.querySelectorAll("[data-confirm-iqc]").forEach(button=>button.onclick=()=>confirmIqcReceipt(button.dataset.confirmIqc));
 }
 async function confirmTransferPair(receiverRow, receiverArea, confirmedQty){
+ if(!receiverRow?.transfer_ref)throw new Error("Phiếu nhận thiếu mã liên kết giao nhận (transfer_ref).");
+ if(receiverRow.transfer_status!=="pending")throw new Error("Giao dịch đã được xác nhận hoặc không còn chờ xác nhận.");
+ const peers=transferPeerByRef.get(receiverRow.transfer_ref)||[];
+ const senderRows=peers.filter(t=>String(t.id)!==String(receiverRow.id)&&t.movement==="Xuất"&&t.transfer_status==="pending");
+ if(senderRows.length!==1)throw new Error(senderRows.length===0
+  ?"Không tìm thấy phiếu XUẤT nguồn đang chờ xác nhận. Không cập nhật tồn bên nhận để tránh lệch kho."
+  :"Có nhiều phiếu XUẤT cùng mã giao nhận. Đã dừng xác nhận để tránh trừ tồn sai.");
+ const senderRow=senderRows[0];
  const stamp=new Date().toISOString();
  const audit={confirmed_at:stamp,confirmed_by:session.user.id,confirmed_by_name:actorDisplayName};
- // Cập nhật phiếu nhận theo số lượng thực nhận.
- const {data:receiverData,error:receiverError}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,...audit}).eq("id",receiverRow.id).eq("area",receiverArea).eq("transfer_status","pending").select("*");
- if(receiverError)throw new Error("Không xác nhận được phiếu nhận: "+receiverError.message);
- if(!receiverData||receiverData.length===0)throw new Error("Phiếu nhận đã thay đổi hoặc không còn chờ xác nhận. Hãy tải lại dữ liệu.");
- // Đồng bộ phiếu xuất cùng transfer_ref. Chỉ khi bên nhận CF, phiếu xuất mới được xác nhận
- // để stockSummary() tính trừ tồn bên giao. Phiếu xuất trừ theo số lượng giao, không theo SL nhận.
- const {data:senderData,error:senderError}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:receiverRow.qty,...audit}).eq("transfer_ref",receiverRow.transfer_ref).neq("area",receiverArea).eq("movement","Xuất").eq("transfer_status","pending").select("*");
- if(senderError){
-  // Không để trạng thái giao nhận hiển thị thành công khi phiếu xuất chưa đồng bộ.
-  throw new Error("Bên nhận đã cập nhật nhưng phiếu xuất chưa đồng bộ: "+senderError.message+". Hãy tải lại dữ liệu và kiểm tra lại giao dịch.");
+ // Cập nhật phiếu XUẤT nguồn trước. Nếu RLS không cho phép hoặc không có dòng nào
+ // được cập nhật, tuyệt đối không xác nhận phiếu NHẬP bên nhận.
+ const {data:senderData,error:senderError}=await db.from("stock_transactions")
+  .update({transfer_status:"confirmed",confirmed_qty:senderRow.qty,...audit})
+  .eq("id",senderRow.id).eq("area",senderRow.area).eq("movement","Xuất").eq("transfer_status","pending").select("*");
+ if(senderError)throw new Error("Không xác nhận được phiếu XUẤT tại "+senderRow.area+": "+senderError.message);
+ if(!senderData||senderData.length!==1){
+  // Nếu UPDATE đã chạy nhưng SELECT RLS không trả dòng về, thử đưa nguồn về pending
+  // trước khi dừng; nếu UPDATE bị RLS chặn thì thao tác hoàn tác cũng không làm thay đổi dữ liệu.
+  const rollback=await db.from("stock_transactions").update({transfer_status:"pending",confirmed_qty:null,confirmed_at:null,confirmed_by:null,confirmed_by_name:null})
+   .eq("id",senderRow.id).eq("area",senderRow.area).eq("transfer_status","confirmed");
+  if(rollback.error)throw new Error("Không xác minh được kết quả cập nhật phiếu XUẤT tại "+senderRow.area+" và không hoàn tác được: "+rollback.error.message+". Cần ADM kiểm tra giao dịch này.");
+  throw new Error("Không xác minh được phiếu XUẤT tại "+senderRow.area+" (có thể thiếu quyền SELECT/UPDATE theo RLS hoặc dữ liệu đã thay đổi). Hệ thống đã thử hoàn tác; chưa xác nhận phiếu NHẬP bên nhận. Hãy tải lại và kiểm tra lịch sử trước khi thao tác lại.");
+ }
+ // Chỉ xác nhận phiếu NHẬP sau khi phiếu XUẤT nguồn đã được cập nhật thành công.
+ const {data:receiverData,error:receiverError}=await db.from("stock_transactions")
+  .update({transfer_status:"confirmed",confirmed_qty:confirmedQty,...audit})
+  .eq("id",receiverRow.id).eq("area",receiverArea).eq("movement","Nhập").eq("transfer_status","pending").select("*");
+ if(receiverError||!receiverData||receiverData.length!==1){
+  // Cố gắng hoàn tác phiếu xuất nếu phía nhận không cập nhật được.
+  const rollback=await db.from("stock_transactions").update({transfer_status:"pending",confirmed_qty:null,confirmed_at:null,confirmed_by:null,confirmed_by_name:null})
+   .eq("id",senderRow.id).eq("area",senderRow.area).eq("transfer_status","confirmed").select("id");
+  const reason=receiverError?.message||"không có dòng nào được cập nhật";
+  if(rollback.error||!rollback.data||rollback.data.length!==1)
+   throw new Error("Không xác nhận được phiếu NHẬP bên nhận: "+reason+". Đồng thời không hoàn tác được phiếu XUẤT nguồn; cần ADM kiểm tra ngay để đối soát tồn kho.");
+  throw new Error("Không xác nhận được phiếu NHẬP bên nhận: "+reason+". Phiếu XUẤT nguồn đã được hoàn tác về chờ xác nhận; tồn kho chưa thay đổi.");
  }
  mergeTransactionRows([...(receiverData||[]),...(senderData||[])]);
  return {receiverData,senderData};
