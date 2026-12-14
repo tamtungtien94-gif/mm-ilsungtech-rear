@@ -18,8 +18,6 @@ button,.filelabel{border:0;border-radius:8px;padding:10px 13px;font:600 13px Int
 button.secondary,.filelabel.secondary{background:#fff;color:#344054;border:1px solid var(--line)}
 button.danger{background:#fff;color:var(--red);border:1px solid #fecdca}
 button:disabled{opacity:.5;cursor:not-allowed}
-.bom-warning{margin:10px 0 12px;padding:11px 14px;border:1px solid #fecdca;border-radius:9px;background:#fff1f0;color:#b42318;font-weight:600;line-height:1.55;white-space:normal}
-.bom-warning small{display:block;margin-top:4px;font-weight:500;color:#912018}
 .grid{display:grid;grid-template-columns:repeat(4,minmax(140px,1fr));gap:12px;margin-bottom:16px}
 .stat,.panel{background:#fff;border:1px solid var(--line);border-radius:13px;padding:16px;box-shadow:0 2px 8px #10182808}
 .stat small{color:var(--muted);font-weight:600}.stat strong{display:block;font-size:24px;margin-top:8px}
@@ -109,7 +107,6 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       <div><h2 id="title">Tồn tổng hợp</h2><p class="hint" id="desc">Tổng hợp số lượng còn lại theo Code và khu vực.</p></div>
       <button id="refreshBtn" class="secondary">Làm mới</button>
     </div>
-    <div id="bomWarning" class="bom-warning hidden" role="alert" aria-live="polite"></div>
     <nav id="areaSubTabs" class="tabs hidden" style="margin:12px 0">
       <button type="button" class="tab active" data-area-subtab="XUAT">XUẤT</button>
       <button type="button" class="tab" data-area-subtab="GIAO_DICH">GIAO DỊCH</button>
@@ -524,19 +521,8 @@ function transferDirectionCode(t){
  return pair.length===2?`${pair[0]}-${pair[1]}`:(t.area||"GIAO-DICH");
 }
 
-function updatePlanBomWarning(){
- const box=$("bomWarning");if(!box)return;
- if(currentTab!=="KHOACH"){box.classList.add("hidden");box.innerHTML="";return;}
- const linked=new Set(codeLinks.map(x=>String(x.code_total||"").trim().toUpperCase()).filter(Boolean));
- const missing=[...new Set(plansForSelectedDate().map(r=>String(r.model_code||"").trim().toUpperCase()).filter(Boolean).filter(code=>!linked.has(code)))].sort((a,b)=>a.localeCompare(b,"vi",{numeric:true}));
- if(!missing.length){box.classList.add("hidden");box.innerHTML="";return;}
- box.classList.remove("hidden");
- box.innerHTML=`CẢNH BÁO: CÓ ${missing.length} MODEL CODE KHÔNG CÓ BOM.<small>Chưa tìm thấy liên kết BOM cho: ${missing.map(esc).join(", ")}. Vui lòng cập nhật BOM để liên kết Rear.</small>`;
-}
-
 function render(){
  if(!db||!session)return;
- updatePlanBomWarning();
  const q=$("search").value.trim().toLowerCase(),area=$("areaFilter").value,typ=$("typeFilter").value;
  let data=[],headers=[];
  if(currentTab==="STOCK"){
@@ -817,8 +803,8 @@ function openTx(row=null,restoreDraft=true){
  autocompleteField("Code","code",row?.code||"","code")+
  (showTotal?autocompleteField("Code tổng","code_total",row?.code_total||"","total"):"")+
  field("Q'ty","qty","number",row?.qty??(area==="IQC"?"":1),area!=="IQC")+
- field("Loại","item_type","text",row?.item_type||(area==="IQC"?"":typeOptionsForArea(area)[0]),area!=="IQC",area==="IQC"?["",...typeOptionsForArea(area),...(row?.item_type&&!typeOptionsForArea(area).includes(row.item_type)?[row.item_type]:[])]:typeOptionsForArea(area))+
- field("Tình trạng","movement","text",row?.movement||(area==="IQC"?"":(typeof can==="function"&&!can(currentTab,"in")&&can(currentTab,"out")?"Xuất":"Nhập")),area!=="IQC",area==="IQC"?["","Nhập","Xuất"]:(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
+ field("Loại","item_type","text",row?.item_type||(area==="IQC"?"":typeOptionsForArea(area)[0]),true,area==="IQC"?["",...typeOptionsForArea(area),...(row?.item_type&&!typeOptionsForArea(area).includes(row.item_type)?[row.item_type]:[])]:typeOptionsForArea(area))+
+ field("Tình trạng","movement","text",row?.movement||(area==="IQC"?"":(typeof can==="function"&&!can(currentTab,"in")&&can(currentTab,"out")?"Xuất":"Nhập")),true,area==="IQC"?["","Nhập","Xuất"]:(typeof can==="function"&&!isAdmin?[...(can(currentTab,"in")?["Nhập"]:[]),...(can(currentTab,"out")?["Xuất"]:[])]:["Nhập","Xuất"]))+
  (area==="RMA"?"":(area==="REAR"?`<div class="field"><label>Mục đích (bắt buộc)</label><input name="remark" list="rearRemarkOptions" value="${esc(row?.remark||"")}" required placeholder="Chọn trong danh sách hoặc nhập nội dung khác"><datalist id="rearRemarkOptions">${REAR_REMARK_OPTIONS.map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>`:area==="IQC"?field("Mục Đích","remark","select",row?.remark||"",true,["Nhận MM ILSUNG","Xuất MM ILSUNG","RMA"]):field("Remark","remark","text",row?.remark||"",false)))+
  (area==="RMA"?field("Vendor","vendor","text",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Mục Đích","remark","text",row?.remark||RMA_PURPOSE_OPTIONS[0],false,[...new Set([...RMA_PURPOSE_OPTIONS,...(row?.remark&&!RMA_PURPOSE_OPTIONS.includes(row.remark)?[row.remark]:[])])]):"")+
  (area==="WD"?field("Vendor","vendor","select",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Số Box","box_number","text",row?.box_number||"",false):"")+
@@ -879,7 +865,7 @@ async function saveForm(e){
   if(totals.length){const {error:linkError}=await db.from("code_total_links").upsert(totals.map(code_total=>({code_total,code:target})),{onConflict:"code_total,code"});if(linkError){notify(linkError.message,true);return}}
   result={error:null};
  }else{
-  v.qty=n(v.qty);v.code=v.code.trim().toUpperCase();v.area=v.area;if(!Number.isFinite(v.qty)||v.qty<=0){notify("Q'ty phải là số lớn hơn 0.",true);return}if(v.area==="REAR"&&!String(v.remark||"").trim()){notify("Tab REAR bắt buộc nhập Mục đích trước khi nhập/xuất.",true);return}if(["REAR","IQC","WD","RMA"].includes(v.area))v.code_total="";
+  v.qty=n(v.qty);v.code=v.code.trim().toUpperCase();v.area=v.area;if(!Number.isFinite(v.qty)||v.qty<=0){notify("Q'ty phải là số lớn hơn 0.",true);return}if(v.area==="REAR"&&!String(v.remark||"").trim()){notify("Tab REAR bắt buộc nhập Mục đích trước khi nhập/xuất.",true);return}if(v.area==="IQC"&&!typeOptionsForArea("IQC").includes(v.item_type)){notify("IQC chỉ nhận loại OK, NG hoặc Đầu Chuyền.",true);return}if(v.area==="IQC"&&! ["Nhập","Xuất"].includes(v.movement)){notify("Vui lòng chọn tình trạng Nhập hoặc Xuất.",true);return}if(["REAR","IQC","WD","RMA"].includes(v.area))v.code_total="";
   const exists=codes.some(c=>c.code===v.code);
   if(!exists){notify("Code chưa có trong tab CODE. Hãy nhập danh mục Code trước.",true);return}
   if(v.movement==="Xuất"){
