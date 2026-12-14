@@ -303,15 +303,16 @@ function signed(t){
  }
  return movement==="Xuất"?-n(t.qty):0;
 }
-// IQC quản lý tồn tổng theo Code, không tách tồn OK/NG/Đầu Chuyền.
-// Phiếu Nhập đang chờ xác nhận vẫn chưa được cộng tồn; phiếu Xuất đang chờ
-// xác nhận vẫn được giữ chỗ để tránh xuất vượt số lượng đang có.
+// Tồn khả dụng được tính từ các giao dịch đã xác nhận/ghi sổ.
+// Phiếu chuyển đang pending chưa làm tăng hoặc giảm tồn thực tế; tránh việc
+// nhiều phiếu Xuất pending cũ cùng trừ lặp khiến tồn IQC âm và chặn giao dịch mới.
+// IQC quản lý tồn tổng theo Code, không phân biệt OK/NG/Đầu Chuyền.
 function availableStock(area,code,itemType,excludeId=null){
  const targetArea=normalizedText(area),targetCode=normalizedText(code);
  return transactions.filter(t=>
   normalizedText(t.area)===targetArea&&normalizedText(t.code)===targetCode&&
   (targetArea==="IQC"||normalizedText(t.item_type)===normalizedText(itemType))&&
-  t.id!==excludeId&&(!isPendingTransfer(t)||String(t.movement||"").trim()==="Xuất")
+  t.id!==excludeId&&!isPendingTransfer(t)
  ).reduce((sum,t)=>sum+signed(t),0);
 }
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
