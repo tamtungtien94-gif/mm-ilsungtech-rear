@@ -707,15 +707,31 @@ function renderHandoverPanel(){
  body.querySelectorAll("[data-confirm-rma]").forEach(button=>button.onclick=()=>confirmRmaReceipt(button.dataset.confirmRma));
  body.querySelectorAll("[data-confirm-iqc]").forEach(button=>button.onclick=()=>confirmIqcReceipt(button.dataset.confirmIqc));
 }
+async function confirmTransferPair(receiverRow, receiverArea, confirmedQty){
+ const stamp=new Date().toISOString();
+ const audit={confirmed_at:stamp,confirmed_by:session.user.id,confirmed_by_name:actorDisplayName};
+ // Cập nhật phiếu nhận theo số lượng thực nhận.
+ const {data:receiverData,error:receiverError}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,...audit}).eq("id",receiverRow.id).eq("area",receiverArea).eq("transfer_status","pending").select("*");
+ if(receiverError)throw new Error("Không xác nhận được phiếu nhận: "+receiverError.message);
+ if(!receiverData||receiverData.length===0)throw new Error("Phiếu nhận đã thay đổi hoặc không còn chờ xác nhận. Hãy tải lại dữ liệu.");
+ // Đồng bộ phiếu xuất cùng transfer_ref. Chỉ khi bên nhận CF, phiếu xuất mới được xác nhận
+ // để stockSummary() tính trừ tồn bên giao. Phiếu xuất trừ theo số lượng giao, không theo SL nhận.
+ const {data:senderData,error:senderError}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:receiverRow.qty,...audit}).eq("transfer_ref",receiverRow.transfer_ref).neq("area",receiverArea).eq("movement","Xuất").eq("transfer_status","pending").select("*");
+ if(senderError){
+  // Không để trạng thái giao nhận hiển thị thành công khi phiếu xuất chưa đồng bộ.
+  throw new Error("Bên nhận đã cập nhật nhưng phiếu xuất chưa đồng bộ: "+senderError.message+". Hãy tải lại dữ liệu và kiểm tra lại giao dịch.");
+ }
+ mergeTransactionRows([...(receiverData||[]),...(senderData||[])]);
+ return {receiverData,senderData};
+}
 async function confirmRearReceipt(id){
  if(!can("REAR","edit")){notify("Bạn chưa được cấp quyền REAR → Sửa để xác nhận giao nhận.",true);return;}
  const row=transactions.find(t=>String(t.id)===String(id)&&t.area==="REAR"&&t.transfer_ref);
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại REAR (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận REAR nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng giao; tồn REAR cộng theo số lượng thực nhận."))return;
- const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("id",row.id).eq("area","REAR").eq("transfer_status","pending").select("*");
- if(error){notify("Không xác nhận được giao nhận REAR: "+error.message,true);return;}
- notify("REAR đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");if(!data||data.length===0){notify("Không cập nhật được phiếu nhận. Hãy tải lại dữ liệu và kiểm tra quyền Sửa của khu vực nhận.",true);await reloadTransactions();return;}mergeTransactionRows(data);
+ try{await confirmTransferPair(row,"REAR",confirmedQty);notify("REAR đã xác nhận nhận hàng. Phiếu xuất IQC cũng đã xác nhận và tồn hai khu vực được cập nhật.");}
+ catch(error){notify(error.message,true);await reloadTransactions();return;}
 }
 async function confirmRmaReceipt(id){
  if(!can("RMA","edit")){notify("Bạn chưa được cấp quyền RMA → Sửa để xác nhận giao nhận.",true);return;}
@@ -723,9 +739,8 @@ async function confirmRmaReceipt(id){
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại RMA (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận RMA nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn IQC trừ theo số lượng giao; tồn RMA cộng theo số lượng thực nhận."))return;
- const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("id",row.id).eq("area","RMA").eq("transfer_status","pending").select("*");
- if(error){notify("Không xác nhận được giao nhận RMA: "+error.message,true);return;}
- notify("RMA đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");if(!data||data.length===0){notify("Không cập nhật được phiếu nhận. Hãy tải lại dữ liệu và kiểm tra quyền Sửa của khu vực nhận.",true);await reloadTransactions();return;}mergeTransactionRows(data);
+ try{await confirmTransferPair(row,"RMA",confirmedQty);notify("RMA đã xác nhận nhận hàng. Phiếu xuất IQC cũng đã xác nhận và tồn hai khu vực được cập nhật.");}
+ catch(error){notify(error.message,true);await reloadTransactions();return;}
 }
 async function confirmIqcReceipt(id){
  if(!can("IQC","edit")){notify("Bạn chưa được cấp quyền IQC → Sửa để xác nhận giao nhận.",true);return;}
@@ -733,9 +748,8 @@ async function confirmIqcReceipt(id){
  if(!row||row.transfer_status!=="pending"){notify("Giao dịch này không còn ở trạng thái chờ xác nhận.",true);return;}
  const received=prompt("Nhập số lượng thực nhận tại IQC (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0){notify("Số lượng thực nhận phải lớn hơn 0.",true);return;}
  if(!confirm("Xác nhận IQC nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng giao; tồn IQC cộng theo số lượng thực nhận."))return;
- const {data,error}=await db.from("stock_transactions").update({transfer_status:"confirmed",confirmed_qty:confirmedQty,confirmed_at:new Date().toISOString(),confirmed_by:session.user.id,confirmed_by_name:actorDisplayName}).eq("id",row.id).eq("area","IQC").eq("transfer_status","pending").select("*");
- if(error){notify("Không xác nhận được giao nhận IQC: "+error.message,true);return;}
- notify("IQC đã xác nhận nhận hàng. Tồn thực tế đã được cập nhật.");if(!data||data.length===0){notify("Không cập nhật được phiếu nhận. Hãy tải lại dữ liệu và kiểm tra quyền Sửa của khu vực nhận.",true);await reloadTransactions();return;}mergeTransactionRows(data);
+ try{await confirmTransferPair(row,"IQC",confirmedQty);notify("IQC đã xác nhận nhận hàng. Phiếu xuất REAR cũng đã xác nhận và tồn hai khu vực được cập nhật.");}
+ catch(error){notify(error.message,true);await reloadTransactions();return;}
 }
 function updateStats(){
  const s=stockSummary();
