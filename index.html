@@ -726,8 +726,12 @@ function renderHandoverPanel(){
   const isIncomingByDirection=normArea(receiverArea)===normArea(area);
   const isIncomingByMovement=normArea(t.area)===normArea(area)&&normMovement(t.movement)==="nhập";
   const receiver=!!receiverArea&&(isIncomingByDirection||isIncomingByMovement);
-  // A transfer is considered complete only when both linked records are no longer pending.
-  const pending=receiver && String(t.transfer_status||"").trim().toLowerCase()==="pending";
+  // A transfer is complete only when BOTH linked rows (sender and receiver)
+  // are confirmed. In IQC, the local row can be the outgoing row while REAR
+  // is still waiting to confirm; do not show that pair in confirmed history.
+  const senderPending=!!sender && String(sender.transfer_status||"").trim().toLowerCase()==="pending";
+  const receiverPending=!!receiverRow && String(receiverRow.transfer_status||"").trim().toLowerCase()==="pending";
+  const pending=!!sender && !!receiverRow && (senderPending || receiverPending);
   const confirmedBy=t.confirmed_by_name||peer?.confirmed_by_name||"";
   const confirmedAt=t.confirmed_at||peer?.confirmed_at||"";
   const confirmedQty=(t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?t.confirmed_qty:peer?.confirmed_qty;
