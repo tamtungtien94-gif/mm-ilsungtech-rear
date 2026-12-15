@@ -855,6 +855,8 @@ function saveTxDraft(){
  if(!form||form.dataset.kind!=="tx"||editId)return;
  const area=form.querySelector('[name="area"]')?.value;
  if(!area||!session?.user)return;
+ const date=form.querySelector('[name="trans_date"]')?.value;
+ if(date)txSelectedDates.set(area,date);
  const values={};
  new FormData(form).forEach((value,key)=>{values[key]=String(value??"")});
  const hasContent=Object.entries(values).some(([k,v])=>!['area','trans_date','qty','item_type','movement'].includes(k)&&v.trim()!=="");
@@ -878,12 +880,13 @@ function applyTxDraft(area){
  notify("Đã khôi phục bản nháp nhập "+area+" (tự lưu lúc "+stamp+"). Hãy kiểm tra rồi nhấn Lưu dữ liệu.");
  return true;
 }
+const txSelectedDates=new Map();
 function openTx(row=null,restoreDraft=true){
  if(row?!can(currentTab,"edit"):!(can(currentTab,"in")||can(currentTab,"out"))){notify("Bạn không có quyền thao tác giao dịch này.",true);return;}
  editId=row?.id||null;const area=row?.area||tabInfo[currentTab].area;
  $("entryTitle").textContent=row?"Sửa giao dịch "+area:"Nhập giao dịch "+area;
  const showTotal=! ["REAR","IQC","WD","RMA"].includes(currentTab);
- $("inlineFields").innerHTML=field("Ngày","trans_date","date",row?.trans_date||today(),true)+
+ $("inlineFields").innerHTML=field("Ngày","trans_date","date",row?.trans_date||txSelectedDates.get(area)||today(),true)+
  autocompleteField("Code","code",row?.code||"","code")+
  (showTotal?autocompleteField("Code tổng","code_total",row?.code_total||"","total"):"")+
  field("Q'ty","qty","number",row?.qty??(area==="IQC"?"":1),area!=="IQC")+
@@ -893,13 +896,15 @@ function openTx(row=null,restoreDraft=true){
  (area==="RMA"?field("Vendor","vendor","text",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Mục Đích","remark","text",row?.remark||RMA_PURPOSE_OPTIONS[0],false,[...new Set([...RMA_PURPOSE_OPTIONS,...(row?.remark&&!RMA_PURPOSE_OPTIONS.includes(row.remark)?[row.remark]:[])])]):"")+
  (area==="WD"?field("Vendor","vendor","select",row?.vendor||RMA_VENDOR_OPTIONS[0],false,[...new Set([...RMA_VENDOR_OPTIONS,...(row?.vendor&&!RMA_VENDOR_OPTIONS.includes(row.vendor)?[row.vendor]:[])])])+field("Số Box","box_number","text",row?.box_number||"",false):"")+
  `<input type="hidden" name="area" value="${esc(area)}">`;
+ if(!row)resetTxFormAfterSave(area,txSelectedDates.get(area)||today());
  bindAutocomplete($("inlineFields"));
  if(!row&&restoreDraft)applyTxDraft(area);
  $("inlineForm").dataset.kind="tx";$("entryPanel").classList.remove("hidden");
 }
 function resetTxFormAfterSave(area,savedDate){
  const form=$("inlineForm");
- if(!form)return;
+ if(!form||form.querySelector('[name="area"]')?.value!==area)return;
+ txSelectedDates.set(area,savedDate||today());
  form.querySelectorAll("input,select,textarea").forEach(el=>{
   if(el.name==="area"||el.type==="hidden")return;
   if(el.name==="trans_date"){el.value=savedDate||today();return;}
@@ -910,7 +915,7 @@ function resetTxFormAfterSave(area,savedDate){
    el.value="";
   }else el.value="";
  });
- bindAutocomplete($("inlineFields"));
+ form.querySelectorAll(".suggestions").forEach(el=>{el.innerHTML="";el.classList.remove("show");});
 }
 function closeModal(){$("modal").classList.remove("open");editId=null}
 async function deleteCode(code){
@@ -993,6 +998,7 @@ async function saveFormCore(e){
   closeModal();
  }else{
   const savedArea=v.area,savedDate=v.trans_date;
+  txSelectedDates.set(savedArea,savedDate||today());
   // Áp dụng thống nhất cho mọi tab giao dịch: xóa bản nháp, tải/đồng bộ dữ liệu
   // đã lưu trước, sau đó mới reset form để tránh render ghi đè giá trị mặc định.
   clearTxDraft(savedArea);
