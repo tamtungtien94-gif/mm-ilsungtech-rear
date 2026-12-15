@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MM Material Management | Shift Tâm</title>
+<link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -208,6 +209,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 <div class="field"><label>Trạng thái</label><input value="Đang hoạt động" readonly></div></div>
 <div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="createSelectAll">Chọn tất cả quyền</button><button type="button" class="secondary" id="createClearAll">Bỏ tất cả quyền</button></div>
 <h3>Phân quyền theo tab</h3><div class="tablewrap"><table class="permission-table" style="min-width:760px"><thead><tr><th>Tab</th><th>Xem</th><th>Nhập</th><th>Xuất</th><th>Sửa</th><th>Xóa</th><th>Excel</th><th>Thêm</th></tr></thead><tbody id="createPermissionMatrix"></tbody></table></div>
+<p class="hint" id="createAccountMsg" role="status"></p>
 <div class="dialogfoot"><button type="button" class="secondary" id="cancelCreateAccount">Hủy</button><button type="submit" id="submitCreateAccount">Tạo tài khoản</button></div></form></div></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -356,14 +358,14 @@ let activeAppUserId=null,appLoadPromise=null,appGeneration=0;
 async function processAuthSession(nextSession){
  session=nextSession||null;
  if(!session?.user?.id){
-  activeAppUserId=null;appLoadPromise=null;appGeneration++;
+  activeAppUserId=null;appLoadPromise=null;appGeneration++;resetAccountView();
   isAdmin=false;myPermissions={};employeeNameMap=new Map();actorDisplayName="";codes=[];codeLinks=[];transactions=[];productionPlans=[];planAllocations=[];
   showLogin();return;
  }
  const uid=session.user.id;
  if(activeAppUserId===uid&&appLoadPromise)return appLoadPromise;
  if(activeAppUserId===uid&&$("app")&&!$("app").classList.contains("hidden"))return;
- activeAppUserId=uid;
+ activeAppUserId=uid;resetAccountView();
  isAdmin=false;myPermissions={};employeeNameMap=new Map();actorDisplayName="";codes=[];codeLinks=[];transactions=[];productionPlans=[];planAllocations=[];
  document.querySelectorAll('.tab[data-tab]').forEach(b=>b.classList.add('hidden'));
  document.querySelectorAll('#stats,#app > .panel,#actions').forEach(el=>el.classList.add('hidden'));
@@ -1272,6 +1274,69 @@ const ADMIN_EMAIL="tamtungtien95@gmail.com";
 const PERM_TABS=[ ["STOCK","TỒN"],["PLAN","PLAN"],["REAR","REAR"],["IQC","IQC"],["FG","THÀNH PHẨM"],["WD","WD"],["RMA","RMA"],["HISTORY","LỊCH SỬ"],["CODE","BOM"],["KHOACH","KẾ HOẠCH"] ];
 const PERM_ACTIONS=[["view","Xem"],["in","Nhập"],["out","Xuất"],["edit","Sửa"],["delete","Xóa"],["excel","Excel"],["add","Thêm"]];
 let isAdmin=false, myPermissions={}, accountCache=[], editingAccountId=null, editingAccountRow=null, editingAccountMode="edit";
+let accountLoadJob=null, accountListReady=false;
+function resetAccountView(){
+ accountLoadJob=null;accountListReady=false;accountCache=[];
+ editingAccountId=null;editingAccountRow=null;editingAccountMode="edit";
+ for(const id of ['accountModal','createAccountModal','adminResetPasswordModal']) $(id).classList.remove('open');
+ $('adminResetPasswordForm').reset();
+ $('accountSearch').value='';$('accountSearch').disabled=true;
+ $('reloadAccountsBtn').disabled=false;$('createAccountBtn').disabled=false;
+ $('accountSyncInfo').textContent='Chưa đồng bộ danh sách tài khoản.';
+ $('accountsBody').innerHTML='<tr><td colspan="6" class="empty">Chưa tải danh sách</td></tr>';
+}
+function accountSessionMatches(uid,generation){
+ return isAdmin&&appGeneration===generation&&session?.user?.id===uid;
+}
+async function adminEdgeError(name,error){
+ const response=error?.context;
+ const status=Number(response?.status||0);
+ let detail='';
+ if(response&&typeof response.clone==='function'){
+  try{
+   const json=await response.clone().json();
+   detail=typeof json?.error==='string'?json.error:typeof json?.message==='string'?json.message:'';
+  }catch{}
+ }
+ const prefix=name+(status?' (HTTP '+status+')':'')+': ';
+ let message;
+ if(status===401)message='Phiên đăng nhập không hợp lệ hoặc hết hạn. Đăng xuất, đăng nhập lại bằng Gmail ADM.';
+ else if(status===403)message='Tài khoản không được phép quản trị. Kiểm tra đúng Gmail ADM và cấu hình xác thực của Edge Function.';
+ else if(status===404)message='Chưa tìm thấy Edge Function. Kiểm tra đúng project Supabase và tên function đã deploy.';
+ else if(status>=500)message='Edge Function gặp lỗi máy chủ. Kiểm tra Deployments và Logs trên Supabase.';
+ else if(!status)message='Không kết nối được Edge Function. Kiểm tra mạng, URL Supabase, deployment và CORS (OPTIONS phải trả HTTP 2xx).';
+ else message='Yêu cầu bị từ chối.';
+ const formatted=new Error(prefix+message+(detail?' Chi tiết: '+detail:''));
+ formatted.status=status;return formatted;
+}
+async function invokeAdminFunction(name,body={},retryList=false){
+ const uid=session?.user?.id,generation=appGeneration;
+ const verifySession=s=>{
+  if(!accountSessionMatches(uid,generation)||!s?.access_token||s.user?.id!==uid||
+     String(s.user?.email||'').trim().toLowerCase()!==ADMIN_EMAIL)
+   throw new Error('Phiên ADM không hợp lệ hoặc đã thay đổi. Vui lòng đăng nhập lại.');
+  return s.access_token;
+ };
+ const initial=await db.auth.getSession();
+ if(initial.error)throw new Error('Không đọc được phiên ADM. Vui lòng đăng nhập lại.');
+ let token=verifySession(initial.data?.session);
+ const call=async()=>{
+  const {data,error}=await db.functions.invoke(name,{body,headers:{Authorization:'Bearer '+token}});
+  if(error)throw await adminEdgeError(name,error);
+  if(data?.error)throw new Error(name+': '+String(data.error));
+  if(!accountSessionMatches(uid,generation))throw new Error('Phiên đăng nhập đã thay đổi.');
+  return data;
+ };
+ try{return await call();}
+ catch(err){
+  // Chỉ đọc danh sách mới được phép thử lại một lần khi token hết hạn.
+  if(!retryList||name!=='admin-list-auth-users'||err.status!==401||!accountSessionMatches(uid,generation))throw err;
+  const refreshed=await db.auth.refreshSession();
+  if(refreshed.error)throw err;
+  token=verifySession(refreshed.data?.session);
+  return await call();
+ }
+}
 function normalizePermissions(raw){
  if(typeof raw==='string'){try{raw=JSON.parse(raw)}catch{return {}}}
  const result={};
@@ -1339,37 +1404,54 @@ async function loadMyPermissions(){
  });
 }
 async function loadAccounts(){
- if(!isAdmin)return;
- const body=$('accountsBody'),info=$('accountSyncInfo');
- body.innerHTML='<tr><td colspan="6" class="empty">Đang đồng bộ tài khoản Supabase Authentication...</td></tr>';
- try{
-  const [{data:profiles,error:profileError},{data:authResult,error:authError}]=await Promise.all([
-   db.from('employee_accounts').select('user_id,employee_id,full_name,email,is_active,created_at').order('employee_id'),
-   db.functions.invoke('admin-list-auth-users',{body:{}})
-  ]);
-  if(profileError)throw new Error('Không đọc được employee_accounts: '+profileError.message);
-  if(authError)throw new Error('Không đọc được Supabase Auth: '+authError.message);
-  const authUsers=authResult?.users||authResult?.data?.users||[];
-  const profileMap=new Map((profiles||[]).map(x=>[x.user_id,x]));
-  const authMap=new Map(authUsers.map(u=>[u.id,u]));
-  const merged=[];
-  // Include all Auth users, whether or not they have an employee profile.
-  for(const u of authUsers){
-   const p=profileMap.get(u.id);
-   merged.push(p?{...p,email:p.email||u.email||'',created_at:p.created_at||u.created_at,is_linked:true}
-     :{user_id:u.id,employee_id:'',full_name:'',email:u.email||'',is_active:false,created_at:u.created_at,is_linked:false,last_sign_in_at:u.last_sign_in_at});
+ if(!isAdmin||!session?.user?.id)return;
+ const uid=session.user.id,generation=appGeneration;
+ if(accountLoadJob?.generation===generation)return accountLoadJob.promise;
+ const body=$('accountsBody'),info=$('accountSyncInfo'),reload=$('reloadAccountsBtn'),search=$('accountSearch');
+ const job={generation,promise:null};
+ accountLoadJob=job;accountListReady=false;accountCache=[];
+ reload.disabled=true;search.disabled=true;$('createAccountBtn').disabled=true;
+ info.textContent='Đang đồng bộ tài khoản Supabase Authentication...';
+ body.innerHTML='<tr><td colspan="6" class="empty">Đang tải danh sách tài khoản...</td></tr>';
+ job.promise=(async()=>{
+  try{
+   const [profiles,authResult]=await Promise.all([
+    fetchAllRows('employee_accounts','user_id,employee_id,full_name,email,is_active,created_at',
+     [{column:'employee_id'},{column:'user_id'}]),
+    invokeAdminFunction('admin-list-auth-users',{},true)
+   ]);
+   if(!accountSessionMatches(uid,generation))return;
+   const authUsers=authResult?.users??authResult?.data?.users;
+   if(!Array.isArray(authUsers))throw new Error('Edge Function trả về dữ liệu không đúng định dạng (thiếu users).');
+   const profileMap=new Map(profiles.map(x=>[x.user_id,x]));
+   const authMap=new Map(authUsers.map(u=>[u.id,u]));
+   const merged=[];
+   for(const u of authUsers){
+    const p=profileMap.get(u.id);
+    // Ưu tiên email từ Auth đã xác thực, không dùng email hồ sơ cũ để nhận diện ADM.
+    merged.push(p?{...p,email:u.email||p.email||'',created_at:p.created_at||u.created_at,is_linked:true}
+      :{user_id:u.id,employee_id:'',full_name:'',email:u.email||'',is_active:false,created_at:u.created_at,is_linked:false,last_sign_in_at:u.last_sign_in_at});
+   }
+   for(const p of profiles)if(!authMap.has(p.user_id))merged.push({...p,is_linked:true,auth_missing:true});
+   accountCache=merged;accountListReady=true;search.disabled=false;
+   info.textContent=`Đã đồng bộ ${authUsers.length} tài khoản Supabase Auth; ${merged.filter(x=>!x.is_linked).length} tài khoản chưa liên kết hồ sơ nhân viên.`;
+   renderAccounts();
+  }catch(error){
+   if(!accountSessionMatches(uid,generation))return;
+   accountCache=[];accountListReady=false;search.disabled=true;
+   body.innerHTML=`<tr><td colspan="6" class="empty">${esc(error?.message||String(error))}</td></tr>`;
+   info.textContent='Đồng bộ chưa thành công. Xem chi tiết lỗi bên dưới và cập nhật Edge Function nếu cần. Không có dữ liệu tài khoản nào bị xóa.';
+  }finally{
+   if(accountLoadJob===job){
+    accountLoadJob=null;
+    if(accountSessionMatches(uid,generation)){reload.disabled=false;$('createAccountBtn').disabled=false;}
+   }
   }
-  // Keep any profile whose Auth user is no longer returned, so ADM can still see and diagnose it.
-  for(const p of (profiles||[])) if(!authMap.has(p.user_id)) merged.push({...p,is_linked:true,auth_missing:true});
-  accountCache=merged;
-  info.textContent=`Đã đồng bộ ${authUsers.length} tài khoản Supabase Auth; ${merged.filter(x=>!x.is_linked).length} tài khoản chưa liên kết hồ sơ nhân viên.`;
-  renderAccounts();
- }catch(error){
-  body.innerHTML=`<tr><td colspan="6" class="empty">${esc(error?.message||String(error))}</td></tr>`;
-  info.textContent='Đồng bộ chưa thành công. Kiểm tra Edge Function admin-list-auth-users đã được deploy và ADM có quyền quản trị.';
- }
+ })();
+ return job.promise;
 }
 function renderAccounts(){
+ if(!isAdmin||!accountListReady)return;
  const q=$('accountSearch').value.trim().toLowerCase();
  const rows=accountCache.filter(x=>String(x.employee_id||'').toLowerCase().includes(q)||String(x.full_name||'').toLowerCase().includes(q)||String(x.email||'').toLowerCase().includes(q));
  $('accountsBody').innerHTML=rows.length?rows.map(x=>{
@@ -1471,9 +1553,7 @@ $('adminResetPasswordForm').onsubmit=async e=>{
  if(!confirm('Xác nhận đặt mật khẩu mới cho tài khoản nhân viên này?'))return;
  $('confirmAdminResetPasswordBtn').disabled=true;$('adminResetPasswordMsg').textContent='Đang reset mật khẩu...';
  try{
-  const {data,error}=await db.functions.invoke('admin-reset-user-password',{body:{user_id:userId,password}});
-  if(error)throw error;
-  if(data?.error)throw new Error(data.error);
+  await invokeAdminFunction('admin-reset-user-password',{user_id:userId,password});
   $('adminResetPasswordMsg').textContent='Reset mật khẩu thành công. Hãy thông báo mật khẩu mới an toàn cho nhân viên.';
   notify('Đã reset mật khẩu nhân viên.');
   setTimeout(()=>$('adminResetPasswordModal').classList.remove('open'),1200);
@@ -1497,7 +1577,7 @@ function updatePermissionControls(){
 
 function openCreateAccount(){
  if(!isAdmin){notify('Chỉ ADM được tạo tài khoản.',true);return;}
- $('createAccountForm').reset();
+ $('createAccountForm').reset();$('createAccountMsg').textContent='';
  $('createPermissionMatrix').innerHTML=permissionMatrixHtml({});
  $('createAccountModal').classList.add('open');
 }
@@ -1515,14 +1595,12 @@ async function submitCreateAccount(e){
  if(Object.values(payload.permissions).some(p=>!p.view&&Object.entries(p).some(([k,v])=>k!=='view'&&v))){notify('Vui lòng tích quyền Xem cho các tab đã cấp quyền thao tác.',true);return;}
  if(!payload.employee_id&&!payload.email){notify('Vui lòng nhập ít nhất Mã nhân viên hoặc Gmail.',true);return;}
  if(!payload.full_name){notify('Vui lòng nhập họ và tên nhân viên.',true);return;}
- if(payload.email&&!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(payload.email)){notify('Gmail không hợp lệ.',true);return;}
- $('submitCreateAccount').disabled=true;
+ if(payload.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)){notify('Gmail không hợp lệ.',true);return;}
+ $('submitCreateAccount').disabled=true;$('createAccountMsg').textContent='Đang tạo tài khoản...';
  try{
-  const {data,error}=await db.functions.invoke('admin-create-employee',{body:payload});
-  if(error)throw new Error(error.message||'Không gọi được Edge Function admin-create-employee');
-  if(data?.error)throw new Error(data.error);
+  await invokeAdminFunction('admin-create-employee',payload);
   $('createAccountModal').classList.remove('open');notify('Đã tạo tài khoản thành công. Mật khẩu ban đầu: 123456.');await loadAccounts();
- }catch(err){notify('Không tạo được tài khoản: '+(err.message||String(err)),true);}
+ }catch(err){$('createAccountMsg').textContent='Không tạo được tài khoản: '+(err.message||String(err));notify($('createAccountMsg').textContent,true);}
  finally{$('submitCreateAccount').disabled=false;}
 }
 
