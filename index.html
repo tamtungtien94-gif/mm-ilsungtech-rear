@@ -289,16 +289,22 @@ const tabInfo={
 };
 let db=null,session=null,currentTab="STOCK",codes=[],codeLinks=[],transactions=[],productionPlans=[],planAllocations=[],editId=null,selectedPlanDate="";
 let currentPage=1,pageSize=50,iqcSubTab="XUAT",areaSubTab={REAR:"XUAT",RMA:"XUAT"};
-let transferPeerByRef=new Map();
+let transferPeerByRef=new Map(), employeeNameMap=new Map(), actorDisplayName="";
+let txRevision=0, txRefreshBusy=false;
 function rebuildTransferIndex(){
  transferPeerByRef=new Map();
  for(const t of transactions){if(!t.transfer_ref)continue;const a=transferPeerByRef.get(t.transfer_ref)||[];a.push(t);transferPeerByRef.set(t.transfer_ref,a);}
 }
 async function reloadTransactions(){
+ const generation=appGeneration, revision=txRevision;
  const fresh=await fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]);
- transactions=normalizeRmaTransactions(fresh);rebuildTransferIndex();render();
+ if(generation!==appGeneration||revision!==txRevision)return;
+ const next=normalizeRmaTransactions(fresh);
+ if(JSON.stringify(next)===JSON.stringify(transactions))return;
+ transactions=next;rebuildTransferIndex();render();
 }
 function mergeTransactionRows(rows){
+ txRevision++;
  const incoming=Array.isArray(rows)?rows:[];
  const ids=new Set(incoming.map(x=>String(x.id)));
  const refs=new Set(incoming.map(x=>String(x.transfer_ref||"")).filter(Boolean));
@@ -315,8 +321,10 @@ async function insertTransferPair(rows){
  return [];
 }
 async function reloadTransferRef(ref){
+ const generation=appGeneration; txRevision++;
  const {data,error}=await db.from("stock_transactions").select("*").eq("transfer_ref",ref);
  if(error)throw error;
+ if(generation!==appGeneration)return;
  const ids=new Set((data||[]).map(x=>String(x.id)));
  transactions=normalizeRmaTransactions(transactions.filter(x=>String(x.transfer_ref)!==String(ref)&&!ids.has(String(x.id))).concat(data||[]));
  transactions.sort((a,b)=>String(b.trans_date||b.created_at||"").localeCompare(String(a.trans_date||a.created_at||"")));
@@ -349,14 +357,14 @@ async function processAuthSession(nextSession){
  session=nextSession||null;
  if(!session?.user?.id){
   activeAppUserId=null;appLoadPromise=null;appGeneration++;
-  isAdmin=false;myPermissions={};codes=[];codeLinks=[];transactions=[];productionPlans=[];planAllocations=[];
+  isAdmin=false;myPermissions={};employeeNameMap=new Map();actorDisplayName="";codes=[];codeLinks=[];transactions=[];productionPlans=[];planAllocations=[];
   showLogin();return;
  }
  const uid=session.user.id;
  if(activeAppUserId===uid&&appLoadPromise)return appLoadPromise;
  if(activeAppUserId===uid&&$("app")&&!$("app").classList.contains("hidden"))return;
  activeAppUserId=uid;
- isAdmin=false;myPermissions={};codes=[];codeLinks=[];transactions=[];productionPlans=[];planAllocations=[];
+ isAdmin=false;myPermissions={};employeeNameMap=new Map();actorDisplayName="";codes=[];codeLinks=[];transactions=[];productionPlans=[];planAllocations=[];
  document.querySelectorAll('.tab[data-tab]').forEach(b=>b.classList.add('hidden'));
  document.querySelectorAll('#stats,#app > .panel,#actions').forEach(el=>el.classList.add('hidden'));
  const generation=++appGeneration;
@@ -1000,6 +1008,7 @@ async function saveFormCore(e){
   }
  }
  if(result.error){notify(result.error.message,true);return}
+ txRevision++;
  if(e.target.id==="dataForm"){
   closeModal();
  }else{
@@ -1065,28 +1074,37 @@ function downloadTemplate(){
   notify("Đã tải file mẫu CSV tương thích Excel. Thư viện tạo XLSX hiện không tải được.");
  }catch(err){notify("Không tải được file mẫu: "+(err?.message||String(err)),true);}
 }
+function historyActorFields(r){
+ const peers=r.transfer_ref?(transferPeerByRef.get(r.transfer_ref)||[]):[];
+ const sender=peers.find(x=>x.movement==="Xuất")||r;
+ const receiver=peers.find(x=>x.movement==="Nhập")||r;
+ const creator=x=>x.created_by_name||employeeNameMap.get(x.created_by)||"";
+ const confirmer=x=>x.confirmed_by_name||employeeNameMap.get(x.confirmed_by)||"";
+ return {"Người xuất":r.transfer_ref?creator(sender):(r.movement==="Xuất"?creator(r):""),"Người nhận":r.transfer_ref?(receiver.transfer_status==="confirmed"?confirmer(receiver):""):(r.movement==="Nhập"?creator(r):""),"SL xác nhận":r.confirmed_qty??"","Trạng thái giao nhận":r.transfer_status||""};
+}
 function exportExcel(){
  if(!isAdmin&&!myPermissions?.[currentTab]?.excel){notify("Bạn không có quyền xuất Excel ở tab này.",true);return}
  let data=[];
  if(currentTab==="STOCK"){const choice=prompt("Chọn khu vực xuất Excel:\n1 = Tất cả khu vực\n2 = REAR\n3 = IQC\n4 = TP\n5 = WD\n6 = RMA","1");if(choice===null)return;const pick={"1":"","2":"REAR","3":"IQC","4":"TP","5":"WD","6":"RMA"};if(!(choice in pick)){notify("Lựa chọn không hợp lệ.",true);return;}const selected=pick[choice];data=stockSummary().filter(r=>!selected||r[selected==="TP"?"FG":selected]!==0).map(r=>{const base={MODEL:r.model,Code:r.code,Des:r.description};if(!selected)return {...base,REAR:r.REAR,IQC:r.IQC,TP:r.FG,WD:r.WD,RMA:r.RMA,"Tổng tồn":r.total};const value=r[selected==="TP"?"FG":selected];return {...base,[selected]:value,"Tổng tồn":value};});}
  else if(currentTab==="IQC"&&iqcSubTab==="TON")data=areaStockSummary("IQC").map(r=>({Model:r.model,Code:r.code,Des:r.description,Tồn:r.total}));
- else if(["REAR","FG","WD","RMA"].includes(currentTab))data=areaStockSummary(currentTab).map(r=>{const row={MODEL:r.model,Code:r.code,Des:r.description};(currentTab==="REAR"?["OK","Đầu Chuyền"]:typeDisplayOptionsForArea(tabInfo[currentTab].area)).forEach(t=>row[t]=r.byType[t]||0);row["Tổng"]=r.total;return row;});
+ else if(["REAR","FG","WD","RMA"].includes(currentTab)&&areaSubTab[currentTab]!=="LICH_SU")data=areaStockSummary(currentTab).map(r=>{const row={MODEL:r.model,Code:r.code,Des:r.description};(currentTab==="REAR"?["OK","Đầu Chuyền"]:typeDisplayOptionsForArea(tabInfo[currentTab].area)).forEach(t=>row[t]=r.byType[t]||0);row["Tổng"]=r.total;return row;});
  else if(currentTab==="PLAN")data=buildPlanDisplayRows().map(r=>({"Plan date":planDateOf(r.plan),"Master date":r.plan.master||"","Số PO":r.plan.po_number||"","Mã Kit":r.plan.kit_code||"","Model Code":r.plan.model_code||"",Rear:r.rear,"Q'ty":r.qty,L1:r.l1,L2:r.l2,L3:r.l3,Nợ:r.l1+r.l2+r.l3-r.qty,"Thị trường":r.plan.market||"","Loại PO":r.plan.po_type||"","Ghi chú Planner":r.plan.planner_note||""}));
  else if(currentTab==="KHOACH")data=productionPlans.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim())).map(r=>({"Plan Date":planDateOf(r),"Mã Kit":r.kit_code||"","Số PO":r.po_number||"","Loại PO":r.po_type||"",Model:r.model||"","Model Code":r.model_code||"","Plan Q'ty":r.plan_qty,"Ghi chú Planner":r.planner_note||""}));
  else if(currentTab==="CODE")data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(code_total=>({"Code tổng":code_total,Code:r.code,Des:r.description,MODEL:r.model||""}))});
- else data=transactions.filter(r=>currentTab==="HISTORY"||r.area===tabInfo[currentTab].area).map(r=>({
+ else data=transactions.filter(r=>currentTab==="HISTORY"?(!$("areaFilter").value||r.area===$("areaFilter").value)&&(!$("dateFrom").value||r.trans_date>=$("dateFrom").value)&&(!$("dateTo").value||r.trans_date<=$("dateTo").value):r.area===tabInfo[currentTab].area).map(r=>({
   "Ngày giờ":formatDateTime(r.created_at||r.trans_date),Khu_vực:r.area,Code:r.code,
   ...(currentTab!=="HISTORY"&&["REAR","IQC","WD","RMA"].includes(currentTab)?{}:{"Code tổng":r.code_total||""}),
   "Q'ty":r.qty,Loại:r.item_type,Tình_trạng:r.movement,...(["RMA","REAR"].includes(r.area)?{"Mục đích":r.remark||""}:{Remark:r.remark||""}),
   ...(r.area==="RMA"||r.area==="WD"?{Vendor:r.vendor||""}:{}),
-  ...(r.area==="WD"?{"Số Box":r.box_number||""}:{})
+  ...(r.area==="WD"?{"Số Box":r.box_number||""}:{}),
+  ...historyActorFields(r)
  }));
  const ws=XLSX.utils.json_to_sheet(data),wb=XLSX.utils.book_new();
  // Set readable column widths so MODEL, Code, Des and quantities are not clipped in Excel.
  const headers=(data.length?Object.keys(data[0]):[]);
  ws["!cols"]=headers.map(key=>{
    const values=data.map(row=>row[key]===null||row[key]===undefined?"":String(row[key]));
-   const maxLen=Math.max(key.length,...values.map(v=>v.length));
+   const maxLen=values.reduce((m,v)=>Math.max(m,v.length),key.length);
    return {wch:Math.min(48,Math.max(12,maxLen+3))};
  });
  if(ws["!ref"]) ws["!autofilter"]={ref:ws["!ref"]};
@@ -1603,7 +1621,15 @@ $("logoutBtn").onclick=()=>db.auth.signOut();
 $("addBtn").onclick=()=>currentTab==="CODE"?openCode():openTx();
 $("cancelBtn").onclick=closeModal;$("modal").onclick=e=>{if(e.target===$("modal"))closeModal()};
 $("clearEntryBtn").onclick=()=>{clearTxDraft(tabInfo[currentTab].area);openTx(null,false);notify("Đã xóa bản nháp nhập liệu.")};
-$("refreshBtn").onclick=loadAll;
+$("refreshBtn").onclick=()=>loadAll();
+async function refreshVisibleTransactions(){
+ if(!session||!db||document.hidden||txRefreshBusy||savingForm||confirmingRefs.size||!(isAdmin||myPermissions?.[currentTab]?.view)||!["STOCK","REAR","IQC","FG","WD","RMA","HISTORY"].includes(currentTab))return;
+ if(document.activeElement?.matches("input,select,textarea")||document.querySelector(".modal.show,.modal.active"))return;
+ txRefreshBusy=true;
+ try{await reloadTransactions();}catch(e){console.warn("Đồng bộ giao dịch:",e.message);}finally{txRefreshBusy=false;}
+}
+setInterval(refreshVisibleTransactions,15000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshVisibleTransactions();});
 $("search").oninput=()=>{currentPage=1;render()};
 $("areaFilter").onchange=()=>{currentPage=1;render()};
 $("typeFilter").onchange=()=>{currentPage=1;render()};
