@@ -1001,23 +1001,19 @@ async function saveForm(e){
   closeModal();
  }else{
   const savedArea=v.area,savedDate=v.trans_date;
-  const clearRearOkOut=savedArea==="REAR"&&v.movement==="Xuất"&&String(v.item_type||"").trim().toUpperCase()==="OK";
+  // Áp dụng thống nhất cho mọi tab giao dịch: xóa bản nháp, tải/đồng bộ dữ liệu
+  // đã lưu trước, sau đó mới reset form để tránh render ghi đè giá trị mặc định.
   clearTxDraft(savedArea);
   editId=null;
-  if(clearRearOkOut){
-   // Render/reload may rebuild the form with default values. Clear it only
-   // after the successful save and reload so REAR > Xuất > OK stays blank.
-   if(savedTransferRef){if(!savedTransferRows?.length)await reloadTransferRef(savedTransferRef);}
-   else if(result?.data?.length){mergeTransactionRows(result.data);}
-   else{await reloadTransactions();}
-   clearTxDraft(savedArea);
-   resetTxFormAfterSave(savedArea,savedDate);
+  if(savedTransferRef){
+   if(!savedTransferRows?.length)await reloadTransferRef(savedTransferRef);
+  }else if(result?.data?.length){
+   mergeTransactionRows(result.data);
   }else{
-   resetTxFormAfterSave(savedArea,savedDate);
-   if(savedTransferRef){if(!savedTransferRows?.length)await reloadTransferRef(savedTransferRef);}
-   else if(result?.data?.length){mergeTransactionRows(result.data);}
-   else{await reloadTransactions();}
+   await reloadTransactions();
   }
+  clearTxDraft(savedArea);
+  resetTxFormAfterSave(savedArea,savedDate);
  }
  notify("Đã lưu dữ liệu thành công. Biểu mẫu đã được làm trống, giữ lại Ngày.");
 };
