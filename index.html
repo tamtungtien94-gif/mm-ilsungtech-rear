@@ -263,39 +263,6 @@ function rebuildTransferIndex(){
  transferPeerByRef=new Map();
  for(const t of transactions){if(!t.transfer_ref)continue;const a=transferPeerByRef.get(t.transfer_ref)||[];a.push(t);transferPeerByRef.set(t.transfer_ref,a);}
 }
-// Repair legacy half-confirmed transfers: when the receiving row is already
-// confirmed (as shown in the REAR handover history) but its linked source row
-// is still pending, synchronize the source so its outgoing quantity is counted.
-async function repairConfirmedTransferPairs(){
- const repaired=[],problems=[];
- for(const [ref,rows] of transferPeerByRef.entries()){
-  if(!ref||rows.length!==2)continue;
-  const receiver=rows.find(t=>String(t.movement||"").trim()==="Nhập");
-  const sender=rows.find(t=>String(t.movement||"").trim()==="Xuất");
-  if(!receiver||!sender)continue;
-  const receiverStatus=String(receiver.transfer_status||"").trim().toLowerCase();
-  const senderStatus=String(sender.transfer_status||"").trim().toLowerCase();
-  if(receiverStatus!=="confirmed"||senderStatus!=="pending")continue;
-  const patch={
-   transfer_status:"confirmed",
-   confirmed_qty:n(receiver.confirmed_qty??sender.qty),
-   confirmed_at:receiver.confirmed_at||new Date().toISOString(),
-   confirmed_by:receiver.confirmed_by||null,
-   confirmed_by_name:receiver.confirmed_by_name||""
-  };
-  const {data,error}=await db.from("stock_transactions").update(patch)
-   .eq("id",sender.id).eq("transfer_ref",ref).eq("movement","Xuất").eq("transfer_status","pending").select("id");
-  if(error){problems.push(`${sender.area} ${sender.code}: ${error.message}`);continue;}
-  if(!data||data.length!==1){problems.push(`${sender.area} ${sender.code}: không xác minh được quyền UPDATE/SELECT hoặc phiếu đã thay đổi`);continue;}
-  repaired.push(sender.id);
- }
- if(repaired.length){
-  const fresh=await fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]);
-  transactions=normalizeRmaTransactions(fresh);rebuildTransferIndex();
- }
- if(problems.length)console.warn("Không thể đồng bộ phiếu xuất giao nhận:",problems);
- return {repaired:repaired.length,problems};
-}
 async function reloadTransactions(){
  const fresh=await fetchAllRows("stock_transactions","*",[{column:"trans_date",ascending:false},{column:"created_at",ascending:false}]);
  transactions=normalizeRmaTransactions(fresh);rebuildTransferIndex();render();
@@ -527,8 +494,9 @@ function stockSummary(){
   const row=map.get(key),a=t.area==="THÀNH PHẨM"?"FG":String(t.area||"").trim().toUpperCase();
   // Tồn từng khu vực được tính riêng; Tổng tồn bằng tổng REAR + IQC + TP + WD + RMA.
   if(["REAR","IQC","FG","WD","RMA"].includes(a)){
-   row[a]+=signed(t);
-   row.total+=signed(t);
+   const delta=signed(t);
+   row[a]+=delta;
+   row.total+=delta;
   }
  });
  return sortByModelAZ([...map.values()].filter(r=>r.total!==0||r.REAR!==0||r.IQC!==0||r.FG!==0||r.WD!==0||r.RMA!==0));
@@ -538,7 +506,7 @@ function areaStockSummary(tab){
  const grouped=new Map(),cm=codeMap(),mm=modelMap(),types=tab==="REAR"?["OK","Đầu Chuyền"]:(tab==="IQC"?[...new Set(transactions.filter(t=>t.area===area&&t.item_type).map(t=>t.item_type))]:typeDisplayOptionsForArea(area));
  transactions.filter(t=>t.area===area&&(area==="RMA"||types.includes(t.item_type))&&t.transfer_status!=="pending").forEach(t=>{
   if(!grouped.has(t.code))grouped.set(t.code,{model:mm.get(t.code)||"",code:t.code,description:cm.get(t.code)||"",byType:Object.fromEntries(types.map(x=>[x,0])),total:0});
-  const row=grouped.get(t.code),displayType=area==="RMA"?"NG":t.item_type;row.byType[displayType]=(row.byType[displayType]||0)+signed(t);row.total+=signed(t);
+  const row=grouped.get(t.code),displayType=area==="RMA"?"NG":t.item_type;const delta=signed(t);row.byType[displayType]=(row.byType[displayType]||0)+delta;row.total+=delta;
  });
  return sortByModelAZ([...grouped.values()].filter(r=>r.total!==0||types.some(x=>r.byType[x]!==0)));
 }
@@ -782,7 +750,7 @@ async function confirmRearReceipt(id){
  const received=prompt("Nhập số lượng thực nhận tại REAR (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0||confirmedQty>n(row.qty)){notify("Số lượng thực nhận phải lớn hơn 0 và không vượt SL giao.",true);return;}
  if(!confirm("Xác nhận REAR nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng thực nhận; tồn REAR cộng theo số lượng thực nhận."))return;
  try{await confirmTransferPair(row,"REAR",confirmedQty);notify("REAR đã xác nhận nhận hàng. Phiếu xuất IQC cũng đã xác nhận và tồn hai khu vực được cập nhật.");}
- catch(error){notify(error.message,true);await reloadTransactions();return;}
+ catch(error){try{await reloadTransactions();}catch(refreshError){console.warn("Không tải lại được giao dịch:",refreshError);}notify(error.message,true);return;}
 }
 async function confirmRmaReceipt(id){
  if(!can("RMA","edit")){notify("Bạn chưa được cấp quyền RMA → Sửa để xác nhận giao nhận.",true);return;}
@@ -791,7 +759,7 @@ async function confirmRmaReceipt(id){
  const received=prompt("Nhập số lượng thực nhận tại RMA (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0||confirmedQty>n(row.qty)){notify("Số lượng thực nhận phải lớn hơn 0 và không vượt SL giao.",true);return;}
  if(!confirm("Xác nhận RMA nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn IQC trừ theo số lượng thực nhận; tồn RMA cộng theo số lượng thực nhận."))return;
  try{await confirmTransferPair(row,"RMA",confirmedQty);notify("RMA đã xác nhận nhận hàng. Phiếu xuất IQC cũng đã xác nhận và tồn hai khu vực được cập nhật.");}
- catch(error){notify(error.message,true);await reloadTransactions();return;}
+ catch(error){try{await reloadTransactions();}catch(refreshError){console.warn("Không tải lại được giao dịch:",refreshError);}notify(error.message,true);return;}
 }
 async function confirmIqcReceipt(id){
  if(!can("IQC","edit")){notify("Bạn chưa được cấp quyền IQC → Sửa để xác nhận giao nhận.",true);return;}
@@ -800,7 +768,7 @@ async function confirmIqcReceipt(id){
  const received=prompt("Nhập số lượng thực nhận tại IQC (số lượng giao: "+fmt(row.qty)+"):",String(row.qty));if(received===null)return;const confirmedQty=Number(received);if(!Number.isFinite(confirmedQty)||confirmedQty<=0||confirmedQty>n(row.qty)){notify("Số lượng thực nhận phải lớn hơn 0 và không vượt SL giao.",true);return;}
  if(!confirm("Xác nhận IQC nhận "+fmt(confirmedQty)+" / "+fmt(row.qty)+"? Tồn bên xuất trừ theo số lượng thực nhận; tồn IQC cộng theo số lượng thực nhận."))return;
  try{await confirmTransferPair(row,"IQC",confirmedQty);notify("IQC đã xác nhận nhận hàng. Phiếu xuất REAR cũng đã xác nhận và tồn hai khu vực được cập nhật.");}
- catch(error){notify(error.message,true);await reloadTransactions();return;}
+ catch(error){try{await reloadTransactions();}catch(refreshError){console.warn("Không tải lại được giao dịch:",refreshError);}notify(error.message,true);return;}
 }
 async function rejectReceipt(id){
  const row=transactions.find(t=>String(t.id)===String(id)&&t.movement==="Nhập"&&t.transfer_status==="pending");
