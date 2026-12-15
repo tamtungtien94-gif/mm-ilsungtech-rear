@@ -59,6 +59,37 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 @media(max-width:1050px){.overview-right .grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.overview-right .grid{grid-template-columns:1fr 1fr}}
 
+
+/* V15: mobile only; desktop and transaction logic unchanged */
+@media (max-width: 767px), (max-width: 1024px) and (pointer: coarse) {
+  body{font-size:14px}
+  header{padding:12px;flex-wrap:wrap;gap:6px} header h1{font-size:16px} #userState{overflow-wrap:anywhere;max-width:100%}
+  .wrap{width:100%;margin:12px auto;padding:0 8px;min-width:0}
+  .topline,.panel,.entry-panel,.overview-layout,.overview-right,.toolbar,.field,.entry-head>div{min-width:0;max-width:100%}
+  .panel,.entry-panel{padding:10px} .topline{gap:8px;margin-bottom:10px}
+  .tabs{width:100%;max-width:100%;flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:6px;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+  .tabs .tab{flex:0 0 auto;white-space:nowrap;padding:10px 14px;min-height:44px}
+  .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:6px}
+  button,.filelabel{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+  .filelabel{display:flex;align-items:center;justify-content:center;text-align:center}
+  .grid,.overview-right .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .overview-right .stat:first-child{grid-column:1/-1}
+  .stat{padding:10px;min-width:0}.stat strong{font-size:20px;overflow-wrap:anywhere}
+  .inline-grid,.formgrid{grid-template-columns:minmax(0,1fr);gap:10px}.field.full{grid-column:auto}
+  input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea{font-size:16px;min-height:44px;max-width:100%}
+  .inline-grid input,.inline-grid select{height:44px}.field input,.field select{width:100%}
+  .toolbar input[type=search]{min-width:0;width:100%;flex:1 1 100%}.toolbar select{flex:1 1 auto}
+  .entry-head{flex-wrap:wrap;align-items:flex-start}.entry-actions button{width:100%}
+  .tablewrap{width:100%;max-width:100%;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+  th,td{padding:9px 10px} td button{min-height:44px;white-space:nowrap}
+  .suggestions{max-height:180px}.suggestion{min-height:44px;overflow-wrap:anywhere}
+  #paginationBar{flex-wrap:wrap;gap:8px} #paginationBar>div{flex-wrap:wrap;max-width:100%}
+  .modal{padding:8px;align-items:center}.dialog{padding:12px;max-height:90vh;max-height:90dvh;max-width:100%;min-width:0;overscroll-behavior:contain}
+  .dialogfoot{flex-wrap:wrap}.dialogfoot button{flex:1 1 120px}
+  #loginBox{width:calc(100% - 24px);margin:5vh auto}.notice{overflow-wrap:anywhere}
+  .permission-table input[type=checkbox]{width:24px;height:24px}
+}
+
 </style>
 </head>
 <body>
