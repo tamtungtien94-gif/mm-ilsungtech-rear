@@ -577,6 +577,9 @@ function transferDirectionCode(t){
 
 function render(){
  if(!db||!session)return;
+ // V13: hide the redundant generic list only on handover subtabs.
+ const handoverOnly=(currentTab==="IQC"&&iqcSubTab==="GIAO_DICH")||(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="GIAO_DICH");
+ [$('search').closest('.toolbar'),$('dataTable').closest('.tablewrap'),$('paginationBar'),$('footHint')].forEach(el=>el.classList.toggle('hidden',handoverOnly));
  const q=$("search").value.trim().toLowerCase(),area=$("areaFilter").value,typ=$("typeFilter").value;
  let data=[],headers=[];
  if(currentTab==="STOCK"){
