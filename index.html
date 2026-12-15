@@ -431,6 +431,8 @@ async function fetchAllRows(table,columns,orders){
  for(let offset=0;;offset+=pageSize){
   let query=db.from(table).select(columns);
   for(const order of orders)query=query.order(order.column,{ascending:order.ascending??true});
+  if(table==="stock_transactions")query=query.order("id",{ascending:true});
+  if(table==="code_total_links")query=query.order("code",{ascending:true});
   const {data,error}=await query.range(offset,offset+pageSize-1);
   if(error)throw error;
   const rows=data||[];all.push(...rows);
@@ -438,7 +440,7 @@ async function fetchAllRows(table,columns,orders){
  }
  return all;
 }
-async function loadAll(expectedUid,expectedGeneration){
+async function loadAll(expectedUid=session?.user?.id,expectedGeneration=appGeneration){
  hideNotify();
  const errors=[];
  const jobs=[
@@ -458,14 +460,6 @@ async function loadAll(expectedUid,expectedGeneration){
  }));
  if(expectedGeneration!==appGeneration||session?.user?.id!==expectedUid)return;
  rebuildTransferIndex();
- try{
-  const repair=await repairConfirmedTransferPairs();
-  if(repair.repaired)notify(`Đã đồng bộ ${repair.repaired} phiếu XUẤT nguồn còn pending từ giao nhận đã được bên nhận xác nhận. Tồn kho đã được tải lại.`,false);
-  else if(repair.problems.length)notify("Một số phiếu giao nhận đã xác nhận ở bên nhận nhưng chưa đồng bộ được phiếu xuất nguồn. Kiểm tra quyền UPDATE/SELECT RLS của stock_transactions. Chi tiết: "+repair.problems.join(" | "),true);
- }catch(repairError){
-  console.error("Lỗi đồng bộ phiếu giao nhận:",repairError);
-  notify("Không thể đồng bộ phiếu xuất nguồn: "+(repairError?.message||String(repairError)),true);
- }
  refreshPlanDateFilter();
  render();
  if(errors.length){
@@ -729,22 +723,21 @@ function renderHandoverPanel(){
   // A transfer is complete only when BOTH linked rows (sender and receiver)
   // are confirmed. In IQC, the local row can be the outgoing row while REAR
   // is still waiting to confirm; do not show that pair in confirmed history.
-  const senderPending=!!sender && String(sender.transfer_status||"").trim().toLowerCase()==="pending";
-  const receiverPending=!!receiverRow && String(receiverRow.transfer_status||"").trim().toLowerCase()==="pending";
-  const pending=!!sender && !!receiverRow && (senderPending || receiverPending);
-  const confirmedBy=t.confirmed_by_name||peer?.confirmed_by_name||"";
-  const confirmedAt=t.confirmed_at||peer?.confirmed_at||"";
-  const confirmedQty=(t.confirmed_qty!==null&&t.confirmed_qty!==undefined)?t.confirmed_qty:peer?.confirmed_qty;
+  const complete=linked.length===2 && !!sender && !!receiverRow && sender.code===receiverRow.code && n(sender.qty)===n(receiverRow.qty) && sender.transfer_status==="confirmed" && receiverRow.transfer_status==="confirmed";
+  const pending=!complete;
+  const confirmedBy=receiverRow?.confirmed_by_name||"";
+  const confirmedAt=receiverRow?.confirmed_at||"";
+  const confirmedQty=receiverRow?.confirmed_qty;
   let action="—";
-  if(receiver&&pending&&(normArea(area)===normArea(receiverArea)||isIncomingByMovement)){
+  if(receiver&&receiverRow?.transfer_status==="pending"&&sender?.transfer_status==="pending"&&linked.length===2&&(normArea(area)===normArea(receiverArea)||isIncomingByMovement)){
    if(normArea(area)==="REAR")action=`<button type="button" data-confirm-rear="${esc(t.id)}" ${can("REAR","edit")?"":"disabled title=\"Cần quyền REAR → Sửa\""}>CF nhận</button>`;
    else if(normArea(area)==="RMA")action=`<button type="button" data-confirm-rma="${esc(t.id)}" ${can("RMA","edit")?"":"disabled title=\"Cần quyền RMA → Sửa\""}>CF nhận</button>`;
    else if(normArea(area)==="IQC")action=`<button type="button" data-confirm-iqc="${esc(t.id)}" ${can("IQC","edit")?"":"disabled title=\"Cần quyền IQC → Sửa\""}>CF nhận</button>`;
   }
-  return {id:t.id,date:t.created_at||t.trans_date,confirmedAt,code:t.code,qty:t.qty,confirmedQty,direction,pending,receiver,action,confirmedBy};
+  return {id:t.id,date:t.created_at||t.trans_date,confirmedAt,code:t.code,qty:t.qty,confirmedQty,direction,pending,complete,receiver,action,confirmedBy};
  }).filter(r=>r&&r.direction.includes(" → ")&&r.direction.split(" → ").every(Boolean));
  const pendingRows=rows.filter(r=>r.pending).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
- const confirmedRows=rows.filter(r=>!r.pending).sort((a,b)=>String(b.confirmedAt||b.date||"").localeCompare(String(a.confirmedAt||a.date||"")));
+ const confirmedRows=rows.filter(r=>r.complete).sort((a,b)=>String(b.confirmedAt||b.date||"").localeCompare(String(a.confirmedAt||a.date||"")));
  panelBadge.textContent=pendingRows.length?`Chờ xác nhận: ${pendingRows.length}`:"Không có phiếu chờ";
  if(!pendingRows.length)body.innerHTML=`<tr><td class="empty" colspan="7">Không có giao dịch đang chờ xác nhận tại ${esc(area)}</td></tr>`;
  else body.innerHTML=pendingRows.map(r=>`<tr><td>${esc(formatDateTime(r.date))}</td><td><b>${esc(r.direction.replace(" → ","-"))}</b></td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td>${esc(r.direction)}</td><td><span class="badge out">Chờ ${esc(r.direction.split(" → ")[1])} xác nhận</span></td><td>${r.action}</td></tr>`).join("");
@@ -762,46 +755,17 @@ function renderHandoverPanel(){
  body.querySelectorAll("[data-confirm-rma]").forEach(button=>button.onclick=()=>confirmRmaReceipt(button.dataset.confirmRma));
  body.querySelectorAll("[data-confirm-iqc]").forEach(button=>button.onclick=()=>confirmIqcReceipt(button.dataset.confirmIqc));
 }
+const confirmingRefs=new Set();
 async function confirmTransferPair(receiverRow, receiverArea, confirmedQty){
- if(!receiverRow?.transfer_ref)throw new Error("Phiếu nhận thiếu mã liên kết giao nhận (transfer_ref).");
- if(receiverRow.transfer_status!=="pending")throw new Error("Giao dịch đã được xác nhận hoặc không còn chờ xác nhận.");
- const peers=transferPeerByRef.get(receiverRow.transfer_ref)||[];
- const senderRows=peers.filter(t=>String(t.id)!==String(receiverRow.id)&&t.movement==="Xuất"&&t.transfer_status==="pending");
- if(senderRows.length!==1)throw new Error(senderRows.length===0
-  ?"Không tìm thấy phiếu XUẤT nguồn đang chờ xác nhận. Không cập nhật tồn bên nhận để tránh lệch kho."
-  :"Có nhiều phiếu XUẤT cùng mã giao nhận. Đã dừng xác nhận để tránh trừ tồn sai.");
- const senderRow=senderRows[0];
- const stamp=new Date().toISOString();
- const audit={confirmed_at:stamp,confirmed_by:session.user.id,confirmed_by_name:actorDisplayName};
- // Cập nhật phiếu XUẤT nguồn trước. Nếu RLS không cho phép hoặc không có dòng nào
- // được cập nhật, tuyệt đối không xác nhận phiếu NHẬP bên nhận.
- const {data:senderData,error:senderError}=await db.from("stock_transactions")
-  .update({transfer_status:"confirmed",confirmed_qty:senderRow.qty,...audit})
-  .eq("id",senderRow.id).eq("area",senderRow.area).eq("movement","Xuất").eq("transfer_status","pending").select("*");
- if(senderError)throw new Error("Không xác nhận được phiếu XUẤT tại "+senderRow.area+": "+senderError.message+". Kiểm tra SQL FIX_IQC_RLS.sql và quyền giao nhận liên khu vực.");
- if(!senderData||senderData.length!==1){
-  // Nếu UPDATE đã chạy nhưng SELECT RLS không trả dòng về, thử đưa nguồn về pending
-  // trước khi dừng; nếu UPDATE bị RLS chặn thì thao tác hoàn tác cũng không làm thay đổi dữ liệu.
-  const rollback=await db.from("stock_transactions").update({transfer_status:"pending",confirmed_qty:null,confirmed_at:null,confirmed_by:null,confirmed_by_name:null})
-   .eq("id",senderRow.id).eq("area",senderRow.area).eq("transfer_status","confirmed");
-  if(rollback.error)throw new Error("Không xác minh được kết quả cập nhật phiếu XUẤT tại "+senderRow.area+" và không hoàn tác được: "+rollback.error.message+". Cần ADM kiểm tra giao dịch này.");
-  throw new Error("Không xác minh được phiếu XUẤT tại "+senderRow.area+" (có thể thiếu quyền SELECT/UPDATE theo RLS liên khu vực hoặc dữ liệu đã thay đổi). Hãy chạy FIX_IQC_RLS.sql trong Supabase trước khi xác nhận lại. Hệ thống đã thử hoàn tác; chưa xác nhận phiếu NHẬP bên nhận. Hãy tải lại và kiểm tra lịch sử trước khi thao tác lại.");
- }
- // Chỉ xác nhận phiếu NHẬP sau khi phiếu XUẤT nguồn đã được cập nhật thành công.
- const {data:receiverData,error:receiverError}=await db.from("stock_transactions")
-  .update({transfer_status:"confirmed",confirmed_qty:confirmedQty,...audit})
-  .eq("id",receiverRow.id).eq("area",receiverArea).eq("movement","Nhập").eq("transfer_status","pending").select("*");
- if(receiverError||!receiverData||receiverData.length!==1){
-  // Cố gắng hoàn tác phiếu xuất nếu phía nhận không cập nhật được.
-  const rollback=await db.from("stock_transactions").update({transfer_status:"pending",confirmed_qty:null,confirmed_at:null,confirmed_by:null,confirmed_by_name:null})
-   .eq("id",senderRow.id).eq("area",senderRow.area).eq("transfer_status","confirmed").select("id");
-  const reason=receiverError?.message||"không có dòng nào được cập nhật";
-  if(rollback.error||!rollback.data||rollback.data.length!==1)
-   throw new Error("Không xác nhận được phiếu NHẬP bên nhận: "+reason+". Đồng thời không hoàn tác được phiếu XUẤT nguồn; cần ADM kiểm tra ngay để đối soát tồn kho.");
-  throw new Error("Không xác nhận được phiếu NHẬP bên nhận: "+reason+". Phiếu XUẤT nguồn đã được hoàn tác về chờ xác nhận; tồn kho chưa thay đổi. Kiểm tra FIX_IQC_RLS.sql nếu lỗi do RLS.");
- }
- mergeTransactionRows([...(receiverData||[]),...(senderData||[])]);
- return {receiverData,senderData};
+ const ref=receiverRow?.transfer_ref;
+ if(!ref||confirmingRefs.has(ref))throw new Error("Phiếu không hợp lệ hoặc đang được xử lý.");
+ confirmingRefs.add(ref);
+ try{
+  const {data,error}=await db.rpc("mm_v10_confirm_transfer",{p_receiver_id:String(receiverRow.id),p_qty:confirmedQty,p_actor_name:actorDisplayName});
+  if(error)throw error;
+  if(!Array.isArray(data)||data.length!==2)throw new Error("Không xác minh được kết quả giao nhận. Hãy làm mới trước khi thử lại.");
+  mergeTransactionRows(data);
+ }finally{confirmingRefs.delete(ref);}
 }
 async function confirmRearReceipt(id){
  if(!can("REAR","edit")){notify("Bạn chưa được cấp quyền REAR → Sửa để xác nhận giao nhận.",true);return;}
@@ -950,7 +914,16 @@ async function deleteTx(id){
 }
 $("dataForm").onsubmit=saveForm;
 $("inlineForm").onsubmit=saveForm;
+let savingForm=false;
 async function saveForm(e){
+ e.preventDefault();if(savingForm)return;
+ savingForm=true;
+ const buttons=[...e.target.querySelectorAll('button[type="submit"],input[type="submit"]')].filter(b=>!b.disabled);
+ buttons.forEach(b=>b.disabled=true);
+ try{await saveFormCore(e);}catch(error){notify("Không thể hoàn tất thao tác: "+(error.message||error)+". Kiểm tra lịch sử trước khi lưu lại.",true);}
+ finally{savingForm=false;buttons.forEach(b=>b.disabled=false);}
+}
+async function saveFormCore(e){
  e.preventDefault();let savedTransferRef=null,savedTransferRows=null;if(e.target.dataset.kind==="code"){if(editId?!can("CODE","edit"):!can("CODE","add")){notify("Bạn không có quyền lưu Code.",true);return;}}else{const action=editId?"edit":(new FormData(e.target).get("movement")==="Nhập"?"in":"out");if(!can(currentTab,action)){notify("Bạn không có quyền thực hiện thao tác này.",true);return;}}const f=new FormData(e.target),v=Object.fromEntries(f.entries());let result;
  if(e.target.dataset.kind==="code"){
   const code=v.code.trim().toUpperCase();
@@ -971,6 +944,7 @@ async function saveForm(e){
   if(totals.length){const {error:linkError}=await db.from("code_total_links").upsert(totals.map(code_total=>({code_total,code:target})),{onConflict:"code_total,code"});if(linkError){notify(linkError.message,true);return}}
   result={error:null};
  }else{
+  if(!["Nhập","Xuất"].includes(v.movement)||(!v.item_type&&v.area!=="RMA")){notify("Chọn Loại và Tình trạng trước khi lưu.",true);return;}
   v.qty=n(v.qty);v.code=v.code.trim().toUpperCase();v.area=v.area;if(v.area==="RMA")v.item_type="NG";if(!Number.isFinite(v.qty)||v.qty<=0){notify("Q'ty phải là số lớn hơn 0.",true);return}if(v.area==="REAR"&&!String(v.remark||"").trim()){notify("Tab REAR bắt buộc nhập Mục đích trước khi nhập/xuất.",true);return}if(["REAR","IQC","WD","RMA"].includes(v.area))v.code_total="";
   const exists=codes.some(c=>c.code===v.code);
   if(!exists){notify("Code chưa có trong tab CODE. Hãy nhập danh mục Code trước.",true);return}
@@ -1008,6 +982,7 @@ async function saveForm(e){
   // Áp dụng thống nhất cho mọi tab giao dịch: xóa bản nháp, tải/đồng bộ dữ liệu
   // đã lưu trước, sau đó mới reset form để tránh render ghi đè giá trị mặc định.
   clearTxDraft(savedArea);
+  resetTxFormAfterSave(savedArea,savedDate);
   editId=null;
   if(savedTransferRef){
    if(!savedTransferRows?.length)await reloadTransferRef(savedTransferRef);
