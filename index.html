@@ -125,6 +125,13 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
     </div>
   </div>
   <div id="message" class="notice hidden"></div>
+  <div id="permissionRecovery" class="hidden">
+    <div class="notice error" role="status" id="permissionRecoveryMessage"></div>
+    <div class="toolbar">
+      <button id="retryPermissionsBtn" type="button" class="secondary">Tải lại phân quyền</button>
+      <button id="permissionLogoutBtn" type="button" class="secondary">Đăng xuất</button>
+    </div>
+  </div>
   <div class="overview-layout">
     <div class="overview-right">
       <div class="grid" id="stats">
@@ -196,7 +203,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
     <p class="hint" style="margin-top:12px">Khóa tài khoản sẽ chặn quyền truy cập dữ liệu qua hàm mm_is_active() / RLS. Không xóa tài khoản Auth hoặc dữ liệu kho.</p>
   </section>
 </main>
-<div class="modal" id="accountModal"><div class="dialog" style="width:min(980px,100%)"><h2 id="accountModalTitle">Phân quyền / liên kết tài khoản</h2><form id="accountForm"><div class="formgrid"><div class="field"><label>Mã nhân viên</label><input name="employee_id" required maxlength="40" readonly></div><div class="field"><label>Họ và tên</label><input name="full_name" required maxlength="120"></div><div class="field full"><label>Gmail đăng nhập (không thể thay đổi tại đây)</label><input name="email" type="email" readonly></div><div class="field"><label>Trạng thái tài khoản</label><select name="is_active"><option value="true">Đang hoạt động</option><option value="false">Đã khóa</option></select></div></div><div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="selectAllPermissions">Chọn tất cả quyền</button><button type="button" class="secondary" id="clearAllPermissions">Bỏ tất cả quyền</button></div><h3>Phân quyền theo tab</h3><p class="hint">Đánh dấu từng thao tác được phép. Quyền Excel điều khiển xuất file; quyền nhập/xuất/sửa/xóa còn được kiểm tra ở Supabase RLS.</p><div class="tablewrap"><table class="permission-table" style="min-width:760px"><thead><tr><th>Tab</th><th>Xem</th><th>Nhập</th><th>Xuất</th><th>Sửa</th><th>Xóa</th><th>Excel</th><th>Thêm</th></tr></thead><tbody id="permissionMatrix"></tbody></table></div><div class="dialogfoot"><button type="button" class="secondary" id="cancelAccountBtn">Hủy</button><button type="submit" id="saveAccountBtn">Lưu phân quyền</button></div></form></div></div>
+<div class="modal" id="accountModal"><div class="dialog" style="width:min(980px,100%)"><h2 id="accountModalTitle">Phân quyền / liên kết tài khoản</h2><form id="accountForm"><div class="formgrid"><div class="field"><label>Mã nhân viên</label><input name="employee_id" required maxlength="40" readonly></div><div class="field"><label>Họ và tên</label><input name="full_name" required maxlength="120"></div><div class="field full"><label>Gmail đăng nhập (không thể thay đổi tại đây)</label><input name="email" type="email" readonly></div><div class="field"><label>Trạng thái tài khoản</label><select name="is_active"><option value="true">Đang hoạt động</option><option value="false">Đã khóa</option></select></div></div><div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="selectAllPermissions">Chọn tất cả quyền</button><button type="button" class="secondary" id="clearAllPermissions">Bỏ tất cả quyền</button></div><h3>Phân quyền theo tab</h3><p class="hint">Đánh dấu từng thao tác được phép. Quyền Excel điều khiển xuất file; quyền nhập/xuất/sửa/xóa còn được kiểm tra ở Supabase RLS.</p><div class="tablewrap"><table class="permission-table" style="min-width:760px"><thead><tr><th>Tab</th><th>Xem</th><th>Nhập</th><th>Xuất</th><th>Sửa</th><th>Xóa</th><th>Excel</th><th>Thêm</th></tr></thead><tbody id="permissionMatrix"></tbody></table></div><p class="hint" id="accountPermissionMsg" role="status"></p><div class="dialogfoot"><button type="button" class="secondary" id="cancelAccountBtn">Hủy</button><button type="submit" id="saveAccountBtn">Lưu phân quyền</button></div></form></div></div>
 <div class="modal" id="modal"><div class="dialog"><h2 id="modalTitle">Thêm dữ liệu</h2><form id="dataForm"><div id="formFields" class="formgrid"></div><div class="dialogfoot"><button type="button" class="secondary" id="cancelBtn">Hủy</button><button type="submit">Lưu dữ liệu</button></div></form></div></div>
 
 <div class="modal" id="createAccountModal"><div class="dialog" style="width:min(980px,100%)">
@@ -355,23 +362,26 @@ function availableStock(area,code,itemType,excludeId=null){
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
 function modelMap(){return new Map(codes.map(c=>[c.code,c.model||""]))}
 let activeAppUserId=null,appLoadPromise=null,appGeneration=0;
-async function processAuthSession(nextSession){
+async function processAuthSession(nextSession,force=false){
  session=nextSession||null;
  if(!session?.user?.id){
   activeAppUserId=null;appLoadPromise=null;appGeneration++;resetAccountView();
   isAdmin=false;myPermissions={};employeeNameMap=new Map();actorDisplayName="";codes=[];codeLinks=[];transactions=[];productionPlans=[];planAllocations=[];
-  showLogin();return;
+  $("permissionRecovery").classList.add("hidden");showLogin();return;
  }
  const uid=session.user.id;
  if(activeAppUserId===uid&&appLoadPromise)return appLoadPromise;
- if(activeAppUserId===uid&&$("app")&&!$("app").classList.contains("hidden"))return;
+ if(!force&&activeAppUserId===uid&&$("app")&&!$("app").classList.contains("hidden"))return;
  activeAppUserId=uid;resetAccountView();
  isAdmin=false;myPermissions={};employeeNameMap=new Map();actorDisplayName="";codes=[];codeLinks=[];transactions=[];productionPlans=[];planAllocations=[];
  document.querySelectorAll('.tab[data-tab]').forEach(b=>b.classList.add('hidden'));
  document.querySelectorAll('#stats,#app > .panel,#actions').forEach(el=>el.classList.add('hidden'));
  const generation=++appGeneration;
- appLoadPromise=showApp(uid,generation);
- return appLoadPromise;
+ $('permissionRecovery').classList.add('hidden');
+ const pending=showApp(uid,generation);
+ appLoadPromise=pending;
+ try{return await pending;}
+ finally{if(appLoadPromise===pending)appLoadPromise=null;}
 }
 async function init(){
  try{
@@ -409,7 +419,7 @@ async function init(){
 }
 async function showApp(uid,generation){
  $("loginBox").classList.add("hidden");$("app").classList.remove("hidden");
- await loadMyPermissions();
+ const permissionResult=await loadMyPermissions(uid,generation);
  if(generation!==appGeneration||session?.user?.id!==uid)return;
  // Hiển thị họ tên nhân viên thay vì địa chỉ email nội bộ của tài khoản chỉ dùng ID.
  let displayName=isAdmin?"ADM":(session?.user?.user_metadata?.full_name||"");
@@ -430,7 +440,12 @@ async function showApp(uid,generation){
  const allowedTabs=isAdmin?["STOCK","PLAN","REAR","IQC","FG","WD","RMA","HISTORY","CODE","KHOACH","ACCOUNTS"]:PERM_TABS.filter(([key])=>myPermissions?.[key]?.view).map(([key])=>key);
  const defaultTab=isAdmin?"STOCK":(allowedTabs[0]||"");
  const targetTab=(savedTab&&allowedTabs.includes(savedTab))?savedTab:defaultTab;
- if(!targetTab){document.querySelectorAll('#stats,#app > .panel,#actions').forEach(el=>el.classList.add('hidden'));notify("Không có quyền Xem hoặc không đọc được quyền. Vui lòng liên hệ ADM.",true);return;}
+ if(!targetTab){
+  document.querySelectorAll('#stats,#app > .panel,#actions').forEach(el=>el.classList.add('hidden'));
+  showPermissionRecovery(permissionResult?.message||'Tài khoản chưa có quyền Xem tab nào. Liên hệ ADM để cấp quyền.');
+  return;
+ }
+ $('permissionRecovery').classList.add('hidden');hideNotify();
  setTab(targetTab);
  await loadAll(uid,generation);
  if(generation===appGeneration&&session?.user?.id===uid)updatePermissionControls();
@@ -1374,34 +1389,58 @@ function readPermissionMatrix(){
  });
  return out;
 }
-async function loadMyPermissions(){
- if(!db)throw new Error("Supabase chưa khởi tạo; hãy đăng xuất và đăng nhập lại.");
+function showPermissionRecovery(message){
+ hideNotify();
+ $('permissionRecoveryMessage').textContent=message;
+ $('permissionRecovery').classList.remove('hidden');
+}
+const permissionStatusMessages={
+ UNAUTHENTICATED:'Phiên đăng nhập đã hết hạn. Vui lòng đăng xuất và đăng nhập lại.',
+ PROFILE_MISSING:'Tài khoản Auth chưa liên kết đúng hồ sơ nhân viên. ADM cần kiểm tra/liên kết hồ sơ tại TÀI KHOẢN.',
+ PROFILE_DUPLICATE:'Hồ sơ nhân viên bị trùng ID Auth. ADM cần kiểm tra dữ liệu hồ sơ.',
+ ACCOUNT_INACTIVE:'Tài khoản đang bị khóa hoặc chưa được kích hoạt. Liên hệ ADM.',
+ PERMISSIONS_MISSING:'Chưa tìm thấy phân quyền theo ID Auth của tài khoản này. ADM cần mở Phân quyền và lưu lại các quyền Xem được phép.',
+ PERMISSIONS_DUPLICATE:'Phân quyền bị trùng ID Auth. ADM cần kiểm tra dữ liệu phân quyền.',
+ PERMISSIONS_INVALID:'Dữ liệu phân quyền không hợp lệ. ADM cần kiểm tra và lưu lại phân quyền.'
+};
+async function loadMyPermissions(uid=session?.user?.id,generation=appGeneration){
+ if(!db) return {message:'Supabase chưa khởi tạo. Vui lòng đăng xuất và đăng nhập lại.'};
+ const matches=()=>session?.user?.id===uid&&generation===appGeneration;
+ if(!matches())return {message:'Phiên đã thay đổi.'};
  isAdmin=String(session?.user?.email||'').trim().toLowerCase()===ADMIN_EMAIL;
- const uid=session?.user?.id,generation=appGeneration;
  const navTabs=[...document.querySelectorAll('.tab[data-tab]')];
- // Recalculate visibility from scratch on every login; never inherit a prior user's hidden tabs.
- if(isAdmin){
-  myPermissions={};
-  navTabs.forEach(b=>b.classList.remove('hidden'));
-  return;
- }
- $('accountsTab').classList.add('hidden');
  myPermissions={};
- const {data,error}=await db.from('employee_permissions').select('permissions').eq('user_id',session.user.id).maybeSingle();
- if(session?.user?.id!==uid||generation!==appGeneration)return;
- if(error){
-  navTabs.forEach(b=>{if(b.dataset.tab!=='ACCOUNTS')b.classList.add('hidden');});
-  notify('Không tải được quyền tài khoản: '+error.message,true);
-  return;
+ if(isAdmin){
+  navTabs.forEach(b=>b.classList.remove('hidden'));
+  return {status:'ADM'};
  }
- if(session?.user?.id!==uid||generation!==appGeneration)return;
- const raw=data?.permissions;
- myPermissions=normalizePermissions(raw);
- navTabs.forEach(b=>{
-  const key=b.dataset.tab;
-  if(key==='ACCOUNTS'){b.classList.add('hidden');return;}
-  b.classList.toggle('hidden',myPermissions?.[key]?.view!==true);
- });
+ navTabs.forEach(b=>b.classList.add('hidden'));
+ try{
+  // The server derives the caller ID from auth.uid(); no employee ID/email/user_id input.
+  const {data,error}=await db.rpc('mm_v20_my_permissions');
+  if(!matches())return {message:'Phiên đã thay đổi.'};
+  if(error){
+   const code=error.code||'';
+   if(code==='PGRST202'||code==='42883')return {message:'Chưa cài RPC phân quyền V20. ADM cần chạy SQL_UPDATE/V20_READ_MY_PERMISSIONS.sql trong Supabase SQL Editor.'};
+   return {message:'Không đọc được quyền từ Supabase'+(code?' ('+code+')':'')+': '+(error.message||'Lỗi kết nối')+'. Vui lòng tải lại phân quyền hoặc liên hệ ADM.'};
+  }
+  if(data?.status!=='OK')return {message:permissionStatusMessages[data?.status]||'Supabase trả về trạng thái phân quyền không hợp lệ. Liên hệ ADM.'};
+  let raw=data.permissions;
+  if(typeof raw==='string'){try{raw=JSON.parse(raw)}catch{return {message:permissionStatusMessages.PERMISSIONS_INVALID};}}
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return {message:permissionStatusMessages.PERMISSIONS_INVALID};
+  myPermissions=normalizePermissions(raw);
+  navTabs.forEach(b=>{
+   const key=b.dataset.tab;
+   b.classList.toggle('hidden',key==='ACCOUNTS'||myPermissions?.[key]?.view!==true);
+  });
+  if(!PERM_TABS.some(([key])=>myPermissions[key]?.view===true)){
+   return {message:'Đã đọc được phân quyền, nhưng chưa có tab nào được cấp quyền Xem. ADM cần tích quyền Xem và lưu phân quyền.'};
+  }
+  return {status:'OK'};
+ }catch(error){
+  if(!matches())return {message:'Phiên đã thay đổi.'};
+  return {message:'Không kết nối được Supabase để đọc phân quyền: '+(error?.message||String(error))+'. Vui lòng tải lại phân quyền.'};
+ }
 }
 async function loadAccounts(){
  if(!isAdmin||!session?.user?.id)return;
@@ -1477,7 +1516,7 @@ async function linkAuthAccount(userId){
  form.elements.full_name.value='';
  form.elements.email.value=row.email||'';
  form.elements.is_active.value='true';
- $('accountModalTitle').textContent='Liên kết hồ sơ: '+(row.email||'');
+ $('accountModalTitle').textContent='Liên kết hồ sơ: '+(row.email||'');$('accountPermissionMsg').textContent='';
  $('permissionMatrix').innerHTML=permissionMatrixHtml({});
  $('accountModal').classList.add('open');
 }
@@ -1490,7 +1529,7 @@ async function editAccount(userId){
   const form=$('accountForm');form.reset();
   form.elements.employee_id.readOnly=true;
   form.elements.employee_id.value=row.employee_id||'';form.elements.full_name.value=row.full_name||'';form.elements.email.value=row.email||'';form.elements.is_active.value=String(!!row.is_active);
-  $('accountModalTitle').textContent='Phân quyền: '+(row.full_name||row.employee_id);
+  $('accountModalTitle').textContent='Phân quyền: '+(row.full_name||row.employee_id);$('accountPermissionMsg').textContent=data?'':'Chưa có bản ghi phân quyền cho ID Auth này. Chọn các quyền cần cấp và lưu.';
   $('permissionMatrix').innerHTML=permissionMatrixHtml(data?.permissions||{});
   $('accountModal').classList.add('open');
  }catch(e){notify(e.message||String(e),true);}
@@ -1504,23 +1543,38 @@ async function saveAccountPermissions(e){
  const permissions=readPermissionMatrix();
  if(Object.values(permissions).some(p=>!p.view&&Object.entries(p).some(([k,v])=>k!=='view'&&v))){notify('Vui lòng tích quyền Xem cho các tab đã cấp quyền thao tác.',true);return;}
  const wasLink=editingAccountMode==='link';
- $('saveAccountBtn').disabled=true;
+ const targetUid=editingAccountId,adminUid=session?.user?.id,generation=appGeneration,targetEmail=editingAccountRow.email;
+ const stillEditing=()=>accountSessionMatches(adminUid,generation)&&editingAccountId===targetUid;
+ $('saveAccountBtn').disabled=true;$('accountPermissionMsg').textContent='Đang lưu và xác minh quyền...';
  try{
-  if(editingAccountMode==='link'){
+  if(wasLink){
    const {error:profileError}=await db.from('employee_accounts').insert({
-    user_id:editingAccountId,employee_id:employeeId,full_name:fullName,email:editingAccountRow.email,is_active:true
+    user_id:targetUid,employee_id:employeeId,full_name:fullName,email:targetEmail,is_active:true
    });
    if(profileError)throw profileError;
+   if(!stillEditing())return;
+   // A linked profile now exists even if the permission write fails; retry as an edit.
+   editingAccountMode='edit';editingAccountRow={...editingAccountRow,employee_id:employeeId,full_name:fullName,is_linked:true,is_active:true};
+   e.target.elements.employee_id.readOnly=true;
   }else{
-   const {error:profileError}=await db.from('employee_accounts').update({full_name:fullName,is_active:isActive}).eq('user_id',editingAccountId);
+   const {error:profileError}=await db.from('employee_accounts').update({full_name:fullName,is_active:isActive}).eq('user_id',targetUid);
    if(profileError)throw profileError;
   }
-  const {error:permError}=await db.from('employee_permissions').upsert({user_id:editingAccountId,permissions,updated_at:new Date().toISOString()},{onConflict:'user_id'});
+  if(!stillEditing())return;
+  const {error:permError}=await db.from('employee_permissions').upsert({user_id:targetUid,permissions,updated_at:new Date().toISOString()},{onConflict:'user_id'});
   if(permError)throw permError;
+  if(!stillEditing())return;
+  const {data:saved,error:verifyError}=await db.from('employee_permissions').select('permissions').eq('user_id',targetUid).maybeSingle();
+  if(!stillEditing())return;
+  if(verifyError)throw new Error('Đã gửi lệnh lưu nhưng chưa xác minh được quyền: '+verifyError.message);
+  const verified=normalizePermissions(saved?.permissions);
+  if(!saved||PERM_TABS.some(([tab])=>PERM_ACTIONS.some(([action])=>(verified[tab]?.[action]===true)!==(permissions[tab]?.[action]===true)))){
+   throw new Error('Chưa xác minh được quyền đã lưu đúng ID tài khoản. Kiểm tra lại employee_permissions.');
+  }
   $('accountModal').classList.remove('open');editingAccountId=null;editingAccountRow=null;editingAccountMode='edit';
   notify(wasLink?'Đã liên kết hồ sơ và lưu quyền.':'Đã lưu thông tin và phân quyền tài khoản.');
   await loadAccounts();
- }catch(err){notify('Không lưu được: '+(err.message||String(err)),true);}
+ }catch(err){if(stillEditing()){$('accountPermissionMsg').textContent='Không xác minh được lưu phân quyền: '+(err.message||String(err));notify($('accountPermissionMsg').textContent,true);}}
  finally{$('saveAccountBtn').disabled=false;}
 }
 async function toggleAccount(userId){
@@ -1696,6 +1750,22 @@ $("changePasswordForm").onsubmit=async e=>{
   finally{$("saveChangePasswordBtn").disabled=false;}
 };
 $("logoutBtn").onclick=()=>db.auth.signOut();
+$('permissionLogoutBtn').onclick=async()=>{
+ try{
+  const {error}=await db.auth.signOut();
+  if(error)throw error;
+  await processAuthSession(null);
+ }catch(err){showPermissionRecovery('Không đăng xuất được: '+(err?.message||String(err)));}
+};
+$('retryPermissionsBtn').onclick=async()=>{
+ const btn=$('retryPermissionsBtn');btn.disabled=true;btn.textContent='Đang tải quyền...';
+ try{
+  const {data,error}=await db.auth.getSession();
+  if(error)throw error;
+  await processAuthSession(data.session,true);
+ }catch(err){showPermissionRecovery('Không tải lại được quyền: '+(err?.message||String(err)));}
+ finally{btn.disabled=false;btn.textContent='Tải lại phân quyền';}
+};
 $("addBtn").onclick=()=>currentTab==="CODE"?openCode():openTx();
 $("cancelBtn").onclick=closeModal;$("modal").onclick=e=>{if(e.target===$("modal"))closeModal()};
 $("clearEntryBtn").onclick=()=>{clearTxDraft(tabInfo[currentTab].area);openTx(null,false);notify("Đã xóa bản nháp nhập liệu.")};
