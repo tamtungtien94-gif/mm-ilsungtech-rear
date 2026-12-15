@@ -356,6 +356,9 @@ async function processAuthSession(nextSession){
  if(activeAppUserId===uid&&appLoadPromise)return appLoadPromise;
  if(activeAppUserId===uid&&$("app")&&!$("app").classList.contains("hidden"))return;
  activeAppUserId=uid;
+ isAdmin=false;myPermissions={};codes=[];codeLinks=[];transactions=[];productionPlans=[];planAllocations=[];
+ document.querySelectorAll('.tab[data-tab]').forEach(b=>b.classList.add('hidden'));
+ document.querySelectorAll('#stats,#app > .panel,#actions').forEach(el=>el.classList.add('hidden'));
  const generation=++appGeneration;
  appLoadPromise=showApp(uid,generation);
  return appLoadPromise;
@@ -417,7 +420,8 @@ async function showApp(uid,generation){
  const allowedTabs=isAdmin?["STOCK","PLAN","REAR","IQC","FG","WD","RMA","HISTORY","CODE","KHOACH","ACCOUNTS"]:PERM_TABS.filter(([key])=>myPermissions?.[key]?.view).map(([key])=>key);
  const defaultTab=isAdmin?"STOCK":(allowedTabs[0]||"");
  const targetTab=(savedTab&&allowedTabs.includes(savedTab))?savedTab:defaultTab;
- if(targetTab)setTab(targetTab);else notify("Tài khoản chưa được cấp quyền Xem tab nào. Vui lòng liên hệ ADM.",true);
+ if(!targetTab){document.querySelectorAll('#stats,#app > .panel,#actions').forEach(el=>el.classList.add('hidden'));notify("Không có quyền Xem hoặc không đọc được quyền. Vui lòng liên hệ ADM.",true);return;}
+ setTab(targetTab);
  await loadAll(uid,generation);
  if(generation===appGeneration&&session?.user?.id===uid)updatePermissionControls();
 }
@@ -575,7 +579,7 @@ function transferDirectionCode(t){
 }
 
 function render(){
- if(!db||!session)return;
+ if(!db||!session||!can(currentTab,"view"))return;
  // V13: hide the redundant generic list only on handover subtabs.
  const handoverOnly=(currentTab==="IQC"&&iqcSubTab==="GIAO_DICH")||(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="GIAO_DICH");
  [$('search').closest('.toolbar'),$('dataTable').closest('.tablewrap'),$('paginationBar'),$('footHint')].forEach(el=>el.classList.toggle('hidden',handoverOnly));
@@ -1250,6 +1254,16 @@ const ADMIN_EMAIL="tamtungtien95@gmail.com";
 const PERM_TABS=[ ["STOCK","TỒN"],["PLAN","PLAN"],["REAR","REAR"],["IQC","IQC"],["FG","THÀNH PHẨM"],["WD","WD"],["RMA","RMA"],["HISTORY","LỊCH SỬ"],["CODE","BOM"],["KHOACH","KẾ HOẠCH"] ];
 const PERM_ACTIONS=[["view","Xem"],["in","Nhập"],["out","Xuất"],["edit","Sửa"],["delete","Xóa"],["excel","Excel"],["add","Thêm"]];
 let isAdmin=false, myPermissions={}, accountCache=[], editingAccountId=null, editingAccountRow=null, editingAccountMode="edit";
+function normalizePermissions(raw){
+ if(typeof raw==='string'){try{raw=JSON.parse(raw)}catch{return {}}}
+ const result={};
+ for(const [key] of PERM_TABS){
+  const p=raw?.[key]; if(!p||typeof p!=='object')continue;
+  result[key]={};
+  for(const [action] of PERM_ACTIONS){const v=p[action];result[key][action]=v===true||v==='true';}
+ }
+ return result;
+}
 function can(tab,action){
  if(isAdmin)return true;
  const p=myPermissions?.[tab];
@@ -1265,7 +1279,7 @@ function permissionAllowed(tab,action){
 }
 function permissionMatrixHtml(perms={}){
  return PERM_TABS.map(([key,label])=>`<tr><td><b>${label}</b></td>${PERM_ACTIONS.map(([action])=>{
-  const allowed=permissionAllowed(key,action),checked=!!perms?.[key]?.[action];
+  const allowed=permissionAllowed(key,action),checked=normalizePermissions(perms)?.[key]?.[action]===true;
   return `<td><input type="checkbox" data-perm-tab="${key}" data-perm-action="${action}" ${checked&&allowed?'checked':''} ${allowed?'':'disabled'} aria-label="${label} - ${action}"></td>`;
  }).join('')}</tr>`).join('');
 }
@@ -1280,6 +1294,7 @@ function readPermissionMatrix(){
 async function loadMyPermissions(){
  if(!db)throw new Error("Supabase chưa khởi tạo; hãy đăng xuất và đăng nhập lại.");
  isAdmin=String(session?.user?.email||'').trim().toLowerCase()===ADMIN_EMAIL;
+ const uid=session?.user?.id,generation=appGeneration;
  const navTabs=[...document.querySelectorAll('.tab[data-tab]')];
  // Recalculate visibility from scratch on every login; never inherit a prior user's hidden tabs.
  if(isAdmin){
@@ -1290,13 +1305,15 @@ async function loadMyPermissions(){
  $('accountsTab').classList.add('hidden');
  myPermissions={};
  const {data,error}=await db.from('employee_permissions').select('permissions').eq('user_id',session.user.id).maybeSingle();
+ if(session?.user?.id!==uid||generation!==appGeneration)return;
  if(error){
   navTabs.forEach(b=>{if(b.dataset.tab!=='ACCOUNTS')b.classList.add('hidden');});
   notify('Không tải được quyền tài khoản: '+error.message,true);
   return;
  }
+ if(session?.user?.id!==uid||generation!==appGeneration)return;
  const raw=data?.permissions;
- myPermissions=(raw&&typeof raw==='object'&&!Array.isArray(raw))?raw:{};
+ myPermissions=normalizePermissions(raw);
  navTabs.forEach(b=>{
   const key=b.dataset.tab;
   if(key==='ACCOUNTS'){b.classList.add('hidden');return;}
@@ -1384,7 +1401,9 @@ async function saveAccountPermissions(e){
  if(!employeeId){notify('Vui lòng nhập mã nhân viên.',true);return;}
  if(!fullName){notify('Vui lòng nhập họ tên.',true);return;}
  if(String(editingAccountRow.email||'').toLowerCase()===ADMIN_EMAIL){notify('Không chỉnh sửa tài khoản ADM tại đây.',true);return;}
- const permissions=readPermissionMatrix(),wasLink=editingAccountMode==='link';
+ const permissions=readPermissionMatrix();
+ if(Object.values(permissions).some(p=>!p.view&&Object.entries(p).some(([k,v])=>k!=='view'&&v))){notify('Vui lòng tích quyền Xem cho các tab đã cấp quyền thao tác.',true);return;}
+ const wasLink=editingAccountMode==='link';
  $('saveAccountBtn').disabled=true;
  try{
   if(editingAccountMode==='link'){
@@ -1475,6 +1494,7 @@ async function submitCreateAccount(e){
  e.preventDefault();if(!isAdmin)return;
  const f=new FormData(e.target);
  const payload={employee_id:String(f.get('employee_id')||'').trim(),full_name:String(f.get('full_name')||'').trim(),email:String(f.get('email')||'').trim().toLowerCase(),password:'123456',permissions:readCreatePermissionMatrix()};
+ if(Object.values(payload.permissions).some(p=>!p.view&&Object.entries(p).some(([k,v])=>k!=='view'&&v))){notify('Vui lòng tích quyền Xem cho các tab đã cấp quyền thao tác.',true);return;}
  if(!payload.employee_id&&!payload.email){notify('Vui lòng nhập ít nhất Mã nhân viên hoặc Gmail.',true);return;}
  if(!payload.full_name){notify('Vui lòng nhập họ và tên nhân viên.',true);return;}
  if(payload.email&&!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(payload.email)){notify('Gmail không hợp lệ.',true);return;}
