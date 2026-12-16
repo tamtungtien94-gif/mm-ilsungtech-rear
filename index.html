@@ -54,6 +54,10 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 .inline-grid .field{display:flex;flex-direction:column;gap:6px}.inline-grid .field label{font-size:12px;color:#475467;font-weight:700}
 .autocomplete{position:relative}.suggestions{position:absolute;z-index:20;left:0;right:0;top:100%;max-height:220px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 20px #10182820;display:none}.suggestions.show{display:block}.suggestion{padding:9px 11px;cursor:pointer;border-bottom:1px solid #eef2f6;font-size:13px}.suggestion:last-child{border-bottom:0}.suggestion:hover{background:#eff6ff}.suggestion small{color:#667085;margin-left:8px}
 .inline-grid input,.inline-grid select{width:100%;height:40px;background:#fff}.entry-actions{display:flex;justify-content:flex-end;margin-top:13px}
+.plan-bom-panel{margin:12px 0;padding:12px;border:1px solid #e2e8f0;border-radius:9px;background:#f8fafc;min-width:0}.plan-bom-panel.has-missing{border-color:#fed7aa;background:#fffaf4}
+.plan-bom-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.plan-bom-head h3{margin:0;color:var(--navy)}.plan-bom-panel.has-missing .plan-bom-head h3{color:#9a3412}
+.plan-bom-panel .tablewrap{margin-top:8px;max-height:245px;overflow:auto;background:#fff}
+.plan-bom-missing{color:#b42318!important;font-weight:700}.plan-bom-unknown{color:#64748b}
 .plan-debt-negative{color:#b42318!important;font-weight:800!important}.hidden{display:none!important}#paginationBar button{padding:8px 11px}#paginationBar .hint{font-size:12px}.notice{padding:11px 13px;border-radius:9px;margin:0 0 14px;background:#eff6ff;color:#1d4ed8}
 .error{background:#fef3f2;color:#b42318}.success{background:#ecfdf3;color:#027a48}
 .modal{position:fixed;inset:0;background:#10182888;display:none;align-items:center;justify-content:center;padding:18px;z-index:10}
@@ -184,6 +188,13 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
         <h3 style="margin:0 0 8px">LỊCH SỬ GIAO NHẬN ĐÃ XỬ LÝ</h3>
         <div class="tablewrap"><table><thead><tr><th>Ngày giờ</th><th>Mã giao dịch</th><th>Code</th><th>SL giao</th><th>Hướng giao nhận</th><th>SL nhận</th><th>Chênh lệch</th><th>Kết quả / Lý do</th><th>Người xác nhận</th><th>Thời gian xác nhận</th></tr></thead><tbody id="confirmedHandoverBody"></tbody></table></div>
       </div>
+    </section>
+    <section class="plan-bom-panel hidden" id="planBomPanel" aria-live="polite">
+      <div class="plan-bom-head"><h3 id="planBomTitle">Kiểm tra BOM</h3><span id="planBomSummary" class="hint"></span></div>
+      <div class="tablewrap" id="planBomTableWrap"><table>
+        <thead><tr><th>Model Code chưa có BOM</th><th>Model</th><th>Số dòng</th><th>Plan Q'ty</th><th>Dòng UPL</th></tr></thead>
+        <tbody id="planBomBody"></tbody>
+      </table></div>
     </section>
     <div class="toolbar">
       <input id="search" type="search" placeholder="Tìm theo Code hoặc mô tả..."><select id="planDateFilter" class="hidden" title="Chọn ngày kế hoạch"></select>
@@ -322,6 +333,7 @@ const tabInfo={
  KHOACH:{title:"KẾ HOẠCH SẢN XUẤT",desc:"Import kế hoạch sản xuất bằng Excel; màn hình hiển thị các trường chính và ghi chú Planner."}
 };
 let db=null,session=null,currentTab="STOCK",codes=[],codeLinks=[],transactions=[],productionPlans=[],planAllocations=[],editId=null,selectedPlanDate="";
+let planBomStatus=null,planRowsReady=false,planBomRequest=0,planBomError="";
 let currentPage=1,pageSize=50,iqcSubTab="XUAT",areaSubTab={REAR:"XUAT",RMA:"XUAT",FG:"XUAT",WD:"XUAT"};
 let transferPeerByRef=new Map(), employeeNameMap=new Map(), actorDisplayName="";
 let txRevision=0;
@@ -360,7 +372,7 @@ async function fetchRpcRows(name,args,orders){
   for(const o of orders)query=query.order(o.column,{ascending:o.ascending??true});
   const {data,error,count}=await query.range(offset,offset+pageSize-1);
   if(error){
-   const detail=(error.code==="PGRST202"||error.code==="42883")?(name.startsWith("mm_v23_")?"Chưa cài SQL_UPDATE/V23_FIX_BOM_WRITE.sql.":"Chưa cài SQL_UPDATE/V21_READ_HISTORICAL_DATA.sql."):error.message;
+   const detail=(error.code==="PGRST202"||error.code==="42883")?(name.startsWith("mm_v31_")?"Chưa cài SQL_UPDATE/V31_PLAN_IMPORT.sql.":name.startsWith("mm_v23_")?"Chưa cài SQL_UPDATE/V23_FIX_BOM_WRITE.sql.":"Chưa cài SQL_UPDATE/V21_READ_HISTORICAL_DATA.sql."):error.message;
    throw new Error(name+": "+detail);
   }
   if(!Array.isArray(data))throw new Error(name+": dữ liệu trả về không hợp lệ.");
@@ -589,7 +601,7 @@ async function processAuthSession(nextSession,force=false){
  session=nextSession||null;
  if(!session?.user?.id){
   activeAppUserId=null;appLoadPromise=null;appGeneration++;resetWarehouseSync();resetAccountView();resetSessionForms();
-  isAdmin=false;myPermissions={};employeeNameMap=new Map();actorDisplayName="";codes=[];codeLinks=[];transactions=[];globalStockRows=null;warehouseReady=false;productionPlans=[];planAllocations=[];
+  isAdmin=false;myPermissions={};employeeNameMap=new Map();actorDisplayName="";codes=[];codeLinks=[];transactions=[];globalStockRows=null;warehouseReady=false;productionPlans=[];planAllocations=[];planBomStatus=null;planRowsReady=false;
   $("permissionRecovery").classList.add("hidden");showLogin();return;
  }
  const uid=session.user.id;
@@ -597,7 +609,7 @@ async function processAuthSession(nextSession,force=false){
  if(!force&&activeAppUserId===uid&&$("app")&&!$("app").classList.contains("hidden"))return;
  activeAppUserId=uid;resetAccountView();resetSessionForms();
  $("dateFrom").value="";$("dateTo").value="";$("search").value="";$("areaFilter").value="";$("typeFilter").value="";currentPage=1;
- isAdmin=false;myPermissions={};employeeNameMap=new Map();actorDisplayName="";codes=[];codeLinks=[];transactions=[];globalStockRows=null;warehouseReady=false;productionPlans=[];planAllocations=[];
+ isAdmin=false;myPermissions={};employeeNameMap=new Map();actorDisplayName="";codes=[];codeLinks=[];transactions=[];globalStockRows=null;warehouseReady=false;productionPlans=[];planAllocations=[];planBomStatus=null;planRowsReady=false;
  document.querySelectorAll('.tab[data-tab]').forEach(b=>b.classList.add('hidden'));
  document.querySelectorAll('#stats,#app > .panel,#actions').forEach(el=>el.classList.add('hidden'));
  const generation=++appGeneration;resetWarehouseSync();
@@ -698,12 +710,13 @@ async function fetchAllRows(table,columns,orders){
 async function loadAll(expectedUid=session?.user?.id,expectedGeneration=appGeneration){
  hideNotify();
  const errors=[],request=++appDataRequest;
+ planRowsReady=false;planBomStatus=null;planBomError="";planBomRequest++;
  const stillCurrent=()=>expectedGeneration===appGeneration&&session?.user?.id===expectedUid&&request===appDataRequest;
  const jobs=[
   ["Danh mục BOM",()=>fetchMaterialCodes(),rows=>{codes=rows||[]}],
   ["Liên kết Code tổng",()=>anyView(["CODE","PLAN","FG"])?fetchRpcRows("mm_v23_read_code_links",{},[{column:"code_total"},{column:"code"}]):Promise.resolve([]),rows=>{codeLinks=rows||[]}],
   ["Giao dịch kho và tồn",async()=>{const ok=await reloadTransactions();if(!ok&&stillCurrent())throw new Error("Dữ liệu kho đã thay đổi trong lúc tải.");return ok;},()=>{}],
-  ["Kế hoạch",()=>anyView(["PLAN","KHOACH"])?fetchAllRows("material_production_plans","*",[{column:"created_at",ascending:false}]):Promise.resolve([]),rows=>{productionPlans=rows||[]}],
+  ["Kế hoạch",()=>anyView(["PLAN","KHOACH"])?fetchAllRows("material_production_plans","*",[{column:"created_at",ascending:false}]):Promise.resolve([]),rows=>{productionPlans=rows||[];planRowsReady=true}],
   ["Phân bổ kế hoạch",()=>can("PLAN","view")?fetchAllRows("material_plan_rear_allocations","*",[{column:"updated_at",ascending:false}]):Promise.resolve([]),rows=>{planAllocations=rows||[]}],
   ["Tài khoản nhân viên",()=>fetchAllRows("employee_accounts","user_id,full_name,email",[{column:"full_name"}]),rows=>{employeeNameMap=new Map((rows||[]).map(x=>[x.user_id,x.full_name||x.email||x.user_id]))}]
  ];
@@ -718,6 +731,8 @@ async function loadAll(expectedUid=session?.user?.id,expectedGeneration=appGener
  rebuildTransferIndex();
  refreshPlanDateFilter();
  render();
+ if(currentTab==="KHOACH")await refreshPlanBomStatus();
+ if(!stillCurrent())return false;
  if(!isAdmin&&can("STOCK","view")&&globalStockRows===null){
   $("sQty").textContent="—";$("sIn").textContent="—";$("sOut").textContent="—";
  }
@@ -761,6 +776,7 @@ document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.datas
  $("actions").querySelector('label[for="excelFile"]').classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY");
  $("stats").classList.toggle("hidden",tab==="CODE"||tab==="KHOACH"||tab==="IQC");
  render();updatePermissionControls();updateWarehouseSyncLabel();
+ if(tab==="KHOACH"&&planRowsReady)void refreshPlanBomStatus();
  void refreshVisibleTransactions(true);
 }
 
@@ -834,7 +850,57 @@ async function savePlanAllocation(index,visibleRows){
  const old=planAllocations.findIndex(a=>planAllocationKey(a,a.rear_code)===row.key);if(old>=0)planAllocations[old]=data;else planAllocations.push(data);
  notify("Đã xác nhận L1/L2/L3. Nợ đã cập nhật.");render();
 }
-function plansForSelectedDate(){const rows=productionPlans.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim()));return selectedPlanDate==="__ALL__"?rows:rows.filter(r=>planDateOf(r)===selectedPlanDate);}
+function isUplPlan(row){return /^UPL/i.test(String(row.po_number||"").trim());}
+function plansForSelectedDate(includeUpl=false){
+ const rows=includeUpl?productionPlans:productionPlans.filter(r=>!isUplPlan(r));
+ return selectedPlanDate==="__ALL__"?rows:rows.filter(r=>planDateOf(r)===selectedPlanDate);
+}
+function planBomState(row,status=planBomStatus){
+ const code=String(row.model_code||"").trim().toUpperCase();
+ if(!status||!code||!status.has(code))return null;
+ return status.get(code)===true;
+}
+function missingPlanBomRows(rows,status=planBomStatus){
+ const map=new Map();
+ for(const r of rows){
+  if(planBomState(r,status)!==false)continue;
+  const code=String(r.model_code||"").trim().toUpperCase();
+  if(!map.has(code))map.set(code,{code,models:new Set(),count:0,qty:0,upl:0});
+  const x=map.get(code);if(r.model)x.models.add(r.model);x.count++;x.qty+=n(r.plan_qty);if(isUplPlan(r))x.upl++;
+ }
+ return [...map.values()].sort((a,b)=>a.code.localeCompare(b.code));
+}
+async function refreshPlanBomStatus(){
+ if(currentTab!=="KHOACH"||!session?.user?.id||!can("KHOACH","view")||!planRowsReady)return false;
+ const uid=session.user.id,generation=appGeneration,request=++planBomRequest;
+ const current=()=>session?.user?.id===uid&&appGeneration===generation&&request===planBomRequest&&currentTab==="KHOACH"&&can("KHOACH","view");
+ planBomStatus=null;planBomError="";render();
+ try{
+  const rows=await fetchRpcRows("mm_v31_plan_bom_status",{},[{column:"model_code"}]);
+  if(!current())return false;
+  planBomStatus=new Map(rows.filter(r=>typeof r.has_bom==="boolean").map(r=>[String(r.model_code||"").trim().toUpperCase(),r.has_bom]));
+  render();return true;
+ }catch(error){if(current()){planBomStatus=null;planBomError=String(error.message||error);render();console.warn("Không kiểm tra được BOM KẾ HOẠCH:",error.message);}return false;}
+}
+function renderPlanBomPanel(){
+ const panel=$("planBomPanel"),table=$("planBomTableWrap");
+ if(!panel)return;
+ const visible=currentTab==="KHOACH"&&can("KHOACH","view");
+ panel.classList.toggle("hidden",!visible);if(!visible)return;
+ const selected=plansForSelectedDate(true);
+ const missing=missingPlanBomRows(selected),unknown=selected.filter(r=>planBomState(r)===null).length;
+ const title=$("planBomTitle"),summary=$("planBomSummary");
+ panel.classList.toggle("has-missing",!!(planRowsReady&&planBomStatus&&missing.length));
+ if(!planRowsReady||!planBomStatus){
+  title.textContent="Chưa kiểm tra được BOM";summary.textContent=planBomError||"Vui lòng bấm Làm mới để tải dữ liệu kế hoạch và BOM.";
+  table.classList.add("hidden");$("planBomBody").innerHTML="";return;
+ }
+ title.textContent=missing.length?missing.length+" Model Code chưa có BOM":selected.length?"Không tìm thấy Model Code thiếu BOM":"Không có kế hoạch trong ngày đã chọn";
+ summary.textContent=(missing.length?missing.reduce((t,r)=>t+r.count,0)+" dòng kế hoạch cần bổ sung BOM. ":"")+(unknown?unknown+" dòng chưa xác minh được BOM. ":"")+"Đối chiếu theo ngày đang chọn; bao gồm UPL.";
+ if(unknown&&!missing.length)title.textContent="Chưa xác minh đủ BOM";
+ table.classList.toggle("hidden",!missing.length);
+ $("planBomBody").innerHTML=missing.map(r=>`<tr><td class="plan-bom-missing">${esc(r.code)}</td><td>${esc([...r.models].join(", "))}</td><td class="num">${fmt(r.count)}</td><td class="num">${fmt(r.qty)}</td><td class="num">${fmt(r.upl)}</td></tr>`).join("");
+}
 function transferDirectionCode(t){
  const peers=transferPeerByRef.get(t.transfer_ref)||[];
  const peer=peers.find(x=>x.id!==t.id);
@@ -860,6 +926,7 @@ function render(){
  const handoverOnly=(currentTab==="IQC"&&iqcSubTab==="GIAO_DICH")||(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="GIAO_DICH");
  [$('search').closest('.toolbar'),$('dataTable').closest('.tablewrap'),$('paginationBar'),$('footHint')].forEach(el=>el.classList.toggle('hidden',handoverOnly));
  const q=$("search").value.trim().toLowerCase(),area=$("areaFilter").value,typ=$("typeFilter").value;
+ renderPlanBomPanel();
  let data=[],headers=[];
  if(currentTab==="STOCK"){
   const selectedArea=area==="THÀNH PHẨM"?"TP":area;
@@ -881,9 +948,9 @@ function render(){
   data=planRows.filter(r=>!q||[planDateOf(r.plan),r.plan.master,r.plan.po_number,r.plan.kit_code,r.plan.model_code,r.rear,r.plan.market,r.plan.po_type,r.plan.planner_note].some(v=>String(v??"").toLowerCase().includes(q)));
   $("footHint").textContent="Rear tự liên kết theo Model Code trong BOM. Nhập L1/L2/L3 trực tiếp rồi bấm Xác nhận để lưu; Nợ = L1 + L2 + L3 − Q'ty và tự cập nhật. Nợ âm hiển thị màu đỏ.";
  }else if(currentTab==="KHOACH"){
-  headers=["Plan Date","Mã Kit","Số PO","Loại PO","Model","Model Code","Plan Q'ty","Ghi chú Planner"];
-  data=plansForSelectedDate().filter(r=>!q||[planDateOf(r),r.kit_code,r.po_number,r.po_type,r.model,r.model_code,r.planner_note].some(v=>String(v??"").toLowerCase().includes(q)));
-  $("footHint").textContent="File import có 16 cột; màn hình chỉ hiển thị 8 cột theo yêu cầu. Các trường sản xuất, ngày kế hoạch và line vẫn được lưu.";
+  headers=["Plan Date","Mã Kit","Số PO","Loại PO","Model","Model Code","BOM","Plan Q'ty","Ghi chú Planner"];
+  data=plansForSelectedDate(true).filter(r=>!q||[planDateOf(r),r.kit_code,r.po_number,r.po_type,r.model,r.model_code,r.planner_note].some(v=>String(v??"").toLowerCase().includes(q)));
+  $("footHint").textContent="KẾ HOẠCH lưu cả UPL và số lượng âm. PLAN phân bổ chỉ tính các PO không bắt đầu bằng UPL. Export Excel có đủ trường dữ liệu input.";
  }else if(currentTab==="CODE"){
   headers=["Code tổng","Code","Des","MODEL","Ngày tạo","Thao tác"];data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(total=>({...r,code_total:total,code_totals:totals}))}).filter(r=>!q||String(r.code_total||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||String(r.description||"").toLowerCase().includes(q)||String(r.model||"").toLowerCase().includes(q));
   $("footHint").textContent="Nhập danh mục Code trước khi nhập giao dịch kho.";
@@ -956,7 +1023,7 @@ function render(){
    const p=r.plan,debt=r.l1+r.l2+r.l3-r.qty,idx=visibleData.indexOf(r);
    return `<tr><td>${esc(planDateOf(p))}</td><td>${esc(p.master||"")}</td><td>${esc(p.po_number||"")}</td><td>${esc(p.kit_code||"")}</td><td><b>${esc(p.model_code||"")}</b></td><td><b>${esc(r.rear)}</b></td><td class="num">${fmt(r.qty)}</td><td><input type="number" min="0" step="any" value="${r.l1}" data-plan-l1="${idx}" ${can("PLAN","edit")?"":"readonly"} style="width:82px"></td><td><input type="number" min="0" step="any" value="${r.l2}" data-plan-l2="${idx}" ${can("PLAN","edit")?"":"readonly"} style="width:82px"></td><td><input type="number" min="0" step="any" value="${r.l3}" data-plan-l3="${idx}" ${can("PLAN","edit")?"":"readonly"} style="width:82px"></td><td class="num ${debt<0?'plan-debt-negative':''}"><b>${fmt(debt)}</b></td><td>${esc(p.market||p.market_name||"")}</td><td>${esc(p.po_type||"")}</td><td style="white-space:normal;min-width:180px">${esc(p.planner_note||"")}</td><td>${can("PLAN","edit")?`<button type="button" data-plan-save="${idx}">Xác nhận</button>`:'—'}</td></tr>`;
   }
-  if(currentTab==="KHOACH")return `<tr><td>${esc(planDateOf(r))}</td><td>${esc(r.kit_code||"")}</td><td>${esc(r.po_number||"")}</td><td>${esc(r.po_type||"")}</td><td>${esc(r.model||"")}</td><td><b>${esc(r.model_code||"")}</b></td><td class="num">${fmt(r.plan_qty)}</td><td style="white-space:normal;min-width:220px">${esc(r.planner_note||"")}</td></tr>`;
+  if(currentTab==="KHOACH"){const bom=planBomState(r);return `<tr><td>${esc(planDateOf(r))}</td><td>${esc(r.kit_code||"")}</td><td>${esc(r.po_number||"")}</td><td>${esc(r.po_type||"")}</td><td>${esc(r.model||"")}</td><td><b class="${bom===false?"plan-bom-missing":""}">${esc(r.model_code||"")}</b></td><td class="${bom===false?"plan-bom-missing":bom===null?"plan-bom-unknown":""}">${bom===false?"Chưa có BOM":bom===true?"Có BOM":"Chưa kiểm tra"}</td><td class="num ${n(r.plan_qty)<0?"plan-debt-negative":""}">${fmt(r.plan_qty)}</td><td style="white-space:normal;min-width:220px">${esc(r.planner_note||"")}</td></tr>`;}
   if(currentTab==="STOCK"){const selectedArea=$("areaFilter").value==="THÀNH PHẨM"?"TP":$("areaFilter").value;const vals=selectedArea?[{label:selectedArea,value:r[selectedArea==="TP"?"FG":selectedArea]}]:[{label:"REAR",value:r.REAR},{label:"IQC",value:r.IQC},{label:"TP",value:r.FG},{label:"WD",value:r.WD},{label:"RMA",value:r.RMA}];const total=selectedArea?vals[0].value:r.total;return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(total)}</b></td>${vals.map(v=>`<td class="num">${fmt(v.value)}</td>`).join("")}<td>${esc(r.description)}</td></tr>`;}
   if(["REAR","RMA","FG","WD"].includes(currentTab)&&areaSubTab[currentTab]==="LICH_SU")return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td>${esc(r.area)}</td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td class="num">${r.confirmed_qty==null?"—":fmt(r.confirmed_qty)}</td><td>${esc(r.item_type||"")}</td><td>${esc(r.movement||"")}</td><td>${esc(r.remark||"")}</td><td>${esc(r.created_by_name||employeeNameMap.get(r.created_by)||"—")}</td><td>${esc(r.confirmed_by_name||employeeNameMap.get(r.confirmed_by)||"—")}</td><td>${txHistoryActions(r)}</td></tr>`;
   if(["REAR","FG","WD","RMA"].includes(currentTab)){const cols=(currentTab==="REAR"&&areaSubTab.REAR==="TON")?["OK","Đầu Chuyền"]:typeDisplayOptionsForArea(tabInfo[currentTab].area);return `<tr><td>${esc(r.model)}</td><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(r.total)}</b></td>${cols.map(x=>`<td class="num">${fmt(r.byType[x]||0)}</td>`).join("")}<td>${esc(r.description)}</td></tr>`;}
@@ -1462,7 +1529,7 @@ function exportExcel(){
  else if(currentTab==="IQC"&&iqcSubTab==="TON")data=areaStockSummary("IQC").map(r=>({Model:r.model,Code:r.code,Des:r.description,Tồn:r.total}));
  else if(["REAR","FG","WD","RMA"].includes(currentTab)&&areaSubTab[currentTab]!=="LICH_SU")data=areaStockSummary(currentTab).map(r=>{const row={MODEL:r.model,Code:r.code,Des:r.description};(currentTab==="REAR"?["OK","Đầu Chuyền"]:typeDisplayOptionsForArea(tabInfo[currentTab].area)).forEach(t=>row[t]=r.byType[t]||0);row["Tổng"]=r.total;return row;});
  else if(currentTab==="PLAN")data=buildPlanDisplayRows().map(r=>({"Plan date":planDateOf(r.plan),"Master date":r.plan.master||"","Số PO":r.plan.po_number||"","Mã Kit":r.plan.kit_code||"","Model Code":r.plan.model_code||"",Rear:r.rear,"Q'ty":r.qty,L1:r.l1,L2:r.l2,L3:r.l3,Nợ:r.l1+r.l2+r.l3-r.qty,"Thị trường":r.plan.market||"","Loại PO":r.plan.po_type||"","Ghi chú Planner":r.plan.planner_note||""}));
- else if(currentTab==="KHOACH")data=productionPlans.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim())).map(r=>({"Plan Date":planDateOf(r),"Mã Kit":r.kit_code||"","Số PO":r.po_number||"","Loại PO":r.po_type||"",Model:r.model||"","Model Code":r.model_code||"","Plan Q'ty":r.plan_qty,"Ghi chú Planner":r.planner_note||""}));
+ else if(currentTab==="KHOACH")data=plansForSelectedDate(true).map(r=>({"Line ấn định":r.assigned_line||"","Plan date":planDateOf(r),"Line GMES":r.master_line||"",Model:r.model||"","Master date":r.master||"","Model Code":r.model_code||"","Số PO":String(r.po_number||""),"Plan Q'ty":r.plan_qty,"Thị trường":r.market||"","Plan Start":r.plan_start||"","Time hoàn thành PO":r.plan_end||"","Time input muộn nhất":r.time_input_latest||"","Ghi chú Planner":r.planner_note||"","Mã Kit":String(r.kit_code||""),"Loại PO":r.po_type||"","Đã SX":r.produced_qty??"","Remain":r.remain_qty??"","Plan Status":r.plan_status||"",BOM:planBomState(r)===false?"Chưa có BOM":planBomState(r)===true?"Có BOM":"Chưa kiểm tra"}));
  else if(currentTab==="CODE")data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(code_total=>({"Code tổng":code_total,Code:r.code,Des:r.description,MODEL:r.model||""}))});
  else data=transactions.filter(r=>currentTab==="HISTORY"?(!$("areaFilter").value||r.area===$("areaFilter").value)&&(!$("dateFrom").value||r.trans_date>=$("dateFrom").value)&&(!$("dateTo").value||r.trans_date<=$("dateTo").value):r.area===tabInfo[currentTab].area).map(r=>({
   "Ngày giờ":formatDateTime(r.created_at||r.trans_date),Khu_vực:r.area,Code:r.code,
@@ -1516,6 +1583,138 @@ function parseExcelQty(value){
  const n=Number(s);
  return Number.isFinite(n)?n:NaN;
 }
+// PLAN Excel source format: header may follow a summary line; columns may be reordered.
+const PLAN_EXCEL_FIELDS={
+ assigned_line:["Line ấn định","Line an dinh","Assigned Line"],
+ plan_date:["Plan date","Plan Date"],
+ master_line:["Line GMES","Master Line"],
+ model:["Model"],
+ master:["Master date","Master Date","Master"],
+ model_code:["Model Code","Code tổng","Code Tong"],
+ po_number:["Số PO","So PO","PO Number"],
+ plan_qty:["Plan Q'ty","Plan Qty","Plan Quantity"],
+ market:["Thị trường","Thi truong","Market"],
+ plan_start:["Plan Start"],
+ plan_end:["Time hoàn thành PO","Plan End"],
+ time_input_latest:["Time input muộn nhất","Latest Input Time"],
+ planner_note:["Ghi chú Planner","Ghi chu Planner","Planner Note"],
+ kit_code:["Mã Kit","Ma Kit","Kit Code"],
+ po_type:["Loại PO","Loai PO","PO Type"],
+ produced_qty:["Đã SX","Da SX","Produced Qty"],
+ remain_qty:["Remain","Còn lại","Remaining"],
+ plan_status:["Plan Status"]
+};
+const PLAN_REQUIRED=["plan_date","model","model_code","po_number","plan_qty","po_type"];
+function planInputText(value){return value==null?"":String(value).trim();}
+function planInputDate(value,date1904=false){
+ const v=planInputText(value);
+ if(v==="")return "";
+ let parts=null;
+ if(typeof value==="number"){
+  const parsed=XLSX.SSF.parse_date_code(value,{date1904});
+  if(parsed)parts=[parsed.y,parsed.m,parsed.d];
+ }else{
+  let m=/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T].*)?$/.exec(v);
+  if(m)parts=[+m[1],+m[2],+m[3]];
+  else if((m=/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(v)))parts=[+m[3],+m[2],+m[1]];
+ }
+ if(!parts)throw new Error("Ngày không hợp lệ: "+v);
+ const [y,m,d]=parts,check=new Date(Date.UTC(y,m-1,d));
+ if(y<1900||y>9999||check.getUTCFullYear()!==y||check.getUTCMonth()!==m-1||check.getUTCDate()!==d)throw new Error("Ngày không hợp lệ: "+v);
+ return String(y).padStart(4,"0")+"-"+String(m).padStart(2,"0")+"-"+String(d).padStart(2,"0");
+}
+function planInputTime(value,date1904=false){
+ if(planInputText(value)==="")return "";
+ if(typeof value!=="number")return planInputText(value);
+ if(!Number.isFinite(value)||value<0)throw new Error("Thời gian không hợp lệ.");
+ const parsed=XLSX.SSF.parse_date_code(value,{date1904});
+ if(!parsed)throw new Error("Thời gian Excel không hợp lệ.");
+ const h=String(parsed.H).padStart(2,"0"),m=String(parsed.M).padStart(2,"0"),s=String(parsed.S).padStart(2,"0");
+ return (value>=1?planInputDate(value,date1904)+" ":"")+h+":"+m+(parsed.S?":"+s:"");
+}
+function planInputIdentifier(value,cell){
+ if(typeof value==="number"){
+  if(!Number.isSafeInteger(value)||Math.abs(value)>=1e15)throw new Error("Mã PO/Kit dạng số quá dài; hãy định dạng ô thành Text.");
+  if(typeof cell?.w==="string"&&/^\d+$/.test(cell.w))return cell.w;
+ }
+ return planInputText(value);
+}
+// Mã Kit: only inherit the value within the actual vertical Excel merge.
+function planKitMergeMap(ws,matrix,headerRow,kitCol){
+ const map=new Map();
+ if(kitCol===undefined)return map;
+ for(const merge of ws["!merges"]||[]){
+  const {s:start,e:end}=merge;
+  if(end.r<=headerRow||kitCol<start.c||kitCol>end.c)continue;
+  if(start.c!==kitCol||end.c!==kitCol||start.r<=headerRow)
+   throw new Error("Vùng gộp Mã Kit không hợp lệ tại "+XLSX.utils.encode_cell(start)+": chỉ gộp dọc trong cột Mã Kit, dưới tiêu đề.");
+  const addr=XLSX.utils.encode_cell(start),cell=ws[addr];
+  if(cell?.t==="e"||(cell?.f&&cell.v==null))throw new Error("Ô Mã Kit "+addr+" chứa lỗi hoặc chưa có kết quả công thức.");
+  const kit=planInputIdentifier(matrix[start.r]?.[kitCol]??"",cell);
+  for(let r=start.r;r<=Math.min(end.r,matrix.length-1);r++){
+   const a=XLSX.utils.encode_cell({r,c:kitCol}),entry=ws[a];
+   if(map.has(r))throw new Error("Vùng gộp Mã Kit chồng lấn tại "+a+".");
+   if(entry?.t==="e"||(entry?.f&&entry.v==null))throw new Error("Ô Mã Kit "+a+" chứa lỗi hoặc chưa có kết quả công thức.");
+   const value=planInputIdentifier(matrix[r]?.[kitCol]??"",entry);
+   if(r!==start.r&&value&&value!==kit)throw new Error("Mã Kit trong vùng gộp "+a+" không khớp với "+addr+".");
+   map.set(r,{value:kit,inherited:r!==start.r&&!!kit});
+  }
+ }
+ return map;
+}
+function parsePlanWorkbook(wb){
+ const normalized=new Map(Object.entries(PLAN_EXCEL_FIELDS).flatMap(([field,aliases])=>aliases.map(alias=>[normalizeExcelHeader(alias),field])));
+ const candidates=[];
+ for(const sheetName of wb.SheetNames||[]){
+  const ws=wb.Sheets[sheetName];if(!ws?.["!ref"])continue;
+  const range=XLSX.utils.decode_range(ws["!ref"]);
+  if(range.e.r>20000||range.e.c>150)throw new Error("Sheet "+sheetName+" có vùng dữ liệu quá lớn; chỉ giữ bảng kế hoạch cần import.");
+  const matrix=XLSX.utils.sheet_to_json(ws,{header:1,defval:"",raw:true,blankrows:true,range:{s:{r:0,c:0},e:range.e}});
+  for(let i=0;i<Math.min(matrix.length,30);i++){
+   const indexes={},duplicates=new Set();
+   (matrix[i]||[]).forEach((v,c)=>{const f=normalized.get(normalizeExcelHeader(v));if(f){if(f in indexes)duplicates.add(f);else indexes[f]=c;}});
+   if(PLAN_REQUIRED.every(f=>f in indexes)){candidates.push({sheetName,ws,matrix,headerRow:i,indexes,duplicates});break;}
+  }
+ }
+ if(candidates.length!==1)throw new Error(candidates.length?"Có "+candidates.length+" sheet KẾ HOẠCH hợp lệ. Chỉ giữ một sheet cần import.":"Không tìm thấy dòng tiêu đề KẾ HOẠCH có Plan date, Model, Model Code, Số PO, Plan Q'ty và Loại PO.");
+ const {sheetName,ws,matrix,headerRow,indexes,duplicates}=candidates[0];
+ if(duplicates.size)throw new Error("Dòng tiêu đề có cột trùng: "+[...duplicates].join(", "));
+ const date1904=!!wb.Workbook?.WBProps?.date1904,rows=[],errors=[],seen=new Map();
+ const kitMerges=planKitMergeMap(ws,matrix,headerRow,indexes.kit_code);let inheritedKitCount=0;
+ for(let i=headerRow+1;i<matrix.length;i++){
+  const line=matrix[i]||[],get=f=>f in indexes?line[indexes[f]]??"":"";
+  if(!line.some(v=>planInputText(v)!==""))continue;
+  // Explicit footer subtotal (no PO, date or material identifier).
+  const totalLabel=v=>/^(total|tổng|tổng cộng)$/i.test(planInputText(v));
+  if(!planInputText(get("plan_date"))&&(!planInputText(get("po_number"))||totalLabel(get("po_number")))&&(!planInputText(get("model_code"))||totalLabel(get("model_code")))&&line.some(totalLabel))continue;
+  try{
+   for(const f of Object.keys(indexes)){
+    const cell=ws[XLSX.utils.encode_cell({r:i,c:indexes[f]})];
+    if(cell?.t==="e")throw new Error("Ô "+XLSX.utils.encode_cell({r:i,c:indexes[f]})+" chứa lỗi Excel.");
+    if(cell?.f&&cell.v==null)throw new Error("Ô "+XLSX.utils.encode_cell({r:i,c:indexes[f]})+" chưa có kết quả công thức. Mở và lưu lại Excel.");
+   }
+   const id=f=>planInputIdentifier(get(f),ws[XLSX.utils.encode_cell({r:i,c:indexes[f]??0})]);
+   const r={plan_date:planInputDate(get("plan_date"),date1904),model:planInputText(get("model")),model_code:id("model_code").toUpperCase(),po_number:id("po_number"),po_type:planInputText(get("po_type")),plan_qty:parseExcelQty(get("plan_qty"))};
+   for(const f of PLAN_REQUIRED.filter(f=>f!=="plan_qty"))if(!r[f])throw new Error("Thiếu "+PLAN_EXCEL_FIELDS[f][0]+".");
+   if(!Number.isFinite(r.plan_qty))throw new Error("Plan Q'ty phải là số (cho phép số âm và 0).");
+   const kit=kitMerges.has(i)?kitMerges.get(i).value:id("kit_code");if(kit)r.kit_code=kit;
+   const master=planInputDate(get("master"),date1904);if(master)r.master=master;
+   for(const f of ["plan_start","plan_end","time_input_latest"]){const v=planInputTime(get(f),date1904);if(v)r[f]=v;}
+   for(const f of ["assigned_line","master_line","market","planner_note","plan_status"]){const v=planInputText(get(f));if(v)r[f]=v;}
+   for(const f of ["produced_qty","remain_qty"]){
+    const v=optionalExcelQty(get(f));if(v!==null){if(!Number.isFinite(v)||v<0)throw new Error(PLAN_EXCEL_FIELDS[f][0]+" phải là số không âm.");r[f]=v;}
+   }
+   const key=JSON.stringify([r.plan_date,r.kit_code||"",r.po_number,r.po_type,r.model,r.model_code]);
+   if(seen.has(key))throw new Error("Trùng khóa với dòng "+seen.get(key)+". Không tự cộng dồn số lượng.");
+   seen.set(key,i+1);rows.push(r);if(kitMerges.get(i)?.inherited)inheritedKitCount++;
+  }catch(e){errors.push("Dòng "+(i+1)+": "+e.message);}
+ }
+ if(errors.length)throw new Error("Excel KẾ HOẠCH có "+errors.length+" dòng lỗi, chưa cập nhật dữ liệu.\n"+errors.slice(0,20).join("\n"));
+ if(!rows.length)throw new Error("Không có dữ liệu KẾ HOẠCH sau dòng tiêu đề.");
+ if(rows.length>5000)throw new Error("Mỗi lần import tối đa 5000 dòng KẾ HOẠCH.");
+ const upl=rows.filter(isUplPlan);
+ return {sheetName,headerRow:headerRow+1,rows,kitCount:new Set(rows.map(r=>r.kit_code).filter(Boolean)).size,inheritedKitCount,dates:[...new Set(rows.map(r=>r.plan_date))].sort(),uplCount:upl.length,qty:rows.reduce((t,r)=>t+r.plan_qty,0),operationalQty:rows.filter(r=>!isUplPlan(r)).reduce((t,r)=>t+r.plan_qty,0)};
+}
 function normalizeMovement(value){
  const v=String(value??"").trim().normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
  if(v==="nhap") return "Nhập";
@@ -1534,26 +1733,33 @@ async function importExcel(file){
   if(!importAllowed) throw new Error("Bạn không có quyền import Excel ở tab này.");
   const data=await file.arrayBuffer();
   if(!contextOK())throw new Error("Tab hoặc phiên đăng nhập đã thay đổi; không import file.");
-  const wb=XLSX.read(data,{type:"array",cellDates:true});
+  const wb=XLSX.read(data,tab==="KHOACH"?{type:"array",cellDates:false,cellNF:true}:{type:"array",cellDates:true});
+  if(tab==="KHOACH"){
+   const parsed=parsePlanWorkbook(wb);
+   const dateLabel=parsed.dates.join(", ");
+   if(!confirm("Import KẾ HOẠCH từ sheet "+parsed.sheetName+"?\nNgày: "+dateLabel+"\n"+fmt(parsed.rows.length)+" dòng; tổng "+fmt(parsed.qty)+" EA; UPL "+parsed.uplCount+" dòng.\n"+parsed.kitCount+" mã Kit; "+parsed.inheritedKitCount+" dòng nhận mã từ ô gộp.\nCập nhật dòng trùng khóa, không cộng dồn và không xóa dòng cũ."))return;
+   if(!contextOK()||!can("KHOACH","add"))throw new Error("Phiên/tab/quyền đã thay đổi; không import.");
+   const {data:result,error}=await db.rpc("mm_v31_import_plan",{p_rows:parsed.rows});
+   if(error){
+    const detail=error.code==="PGRST202"||error.code==="42883"?"Chưa cài SQL_UPDATE/V31_PLAN_IMPORT.sql.":error.message;
+    throw new Error("Không cập nhật được KẾ HOẠCH: "+detail);
+   }
+   if(!contextOK())return;
+   if(result?.total!==parsed.rows.length)throw new Error("Chưa xác minh được kết quả import. Bấm Làm mới và kiểm tra dữ liệu trước khi thao tác lại.");
+   selectedPlanDate=parsed.dates.length===1?parsed.dates[0]:"__ALL__";
+   currentPage=1;
+   const refreshed=await loadAll(uid,generation);
+   if(!contextOK())return;
+   const missing=missingPlanBomRows(plansForSelectedDate(true));
+   const text="Đã cập nhật "+result.total+" dòng KẾ HOẠCH ("+result.inserted+" mới, "+result.updated+" cập nhật). Tổng file "+fmt(parsed.qty)+" EA; "+parsed.uplCount+" dòng UPL. "+(planRowsReady&&planBomStatus?(missing.length?"Có "+missing.length+" Model Code chưa có BOM, xem danh sách bên dưới.":"Xem trạng thái BOM bên dưới."):"Chưa xác minh được BOM; bấm Làm mới.");
+   notify(text+(refreshed?"":" Một số dữ liệu chưa tải lại; không cần import lại."),!refreshed);
+   return;
+  }
   const firstSheet=wb.SheetNames?.[0];
   if(!firstSheet) throw new Error("File Excel không có sheet dữ liệu.");
   const ws=wb.Sheets[firstSheet];
   const items=XLSX.utils.sheet_to_json(ws,{defval:"",raw:true});
   if(!items.length) throw new Error("File Excel không có dữ liệu hoặc chỉ có dòng tiêu đề.");
-
-  if(currentTab==="KHOACH"){
-   const toText=(v)=>{if(v instanceof Date&&!Number.isNaN(v.getTime()))return v.toISOString().slice(0,10);return String(v??"").trim()};
-   const toTimeText=(v)=>{if(v instanceof Date&&!Number.isNaN(v.getTime()))return v.toTimeString().slice(0,5);if(typeof v==="number"&&v>=0&&v<1){const mins=Math.round(v*1440);return String(Math.floor(mins/60)).padStart(2,"0")+":"+String(mins%60).padStart(2,"0");}return String(v??"").trim()};
-   const allRows=items.map((r,i)=>({rowNo:i+2,master:toText(excelValue(r,["Master date","Master Date","Master"])),kit_code:toText(excelValue(r,["Mã Kit","Ma Kit","Kit Code"])),po_number:toText(excelValue(r,["Số PO","So PO","PO Number"])),po_type:toText(excelValue(r,["Loại PO","Loai PO","PO Type"])),model:toText(excelValue(r,["Model","MODEL"])),model_code:toText(excelValue(r,["Model Code","Code tổng","Code Tong"])).toUpperCase(),plan_qty:parseExcelQty(excelValue(r,["Plan Q'ty","Plan Qty","Plan Quantity"])),produced_qty:optionalExcelQty(excelValue(r,["Đã SX","Da SX","Produced Qty"])),remain_qty:optionalExcelQty(excelValue(r,["Remain","Còn lại","Remaining"])),plan_date:toText(excelValue(r,["Plan date","Plan Date"])),plan_start:toTimeText(excelValue(r,["Plan Start"])),plan_end:toTimeText(excelValue(r,["Time hoàn thành PO","Plan End"])),master_line:toText(excelValue(r,["Line GMES","Master Line"])),assigned_line:toText(excelValue(r,["Line ấn định","Line an dinh","Assigned Line"])),plan_status:toText(excelValue(r,["Plan Status"])),market:toText(excelValue(r,["Thị trường","Thi truong","Market"])),planner_note:toText(excelValue(r,["Ghi chú Planner","Ghi chu Planner","Planner Note"]))})).filter(r=>r.master||r.kit_code||r.po_number||r.model_code);
-   const excludedUPL=allRows.filter(r=>/^UPL/i.test(String(r.po_number||"").trim())).length;
-   const rows=allRows.filter(r=>!/^UPL/i.test(String(r.po_number||"").trim()));
-   const errors=[];for(const r of rows){if(!r.plan_date)errors.push(`Dòng ${r.rowNo}: thiếu Plan Date.`);if(!r.kit_code)errors.push(`Dòng ${r.rowNo}: thiếu Mã Kit.`);if(!r.po_number)errors.push(`Dòng ${r.rowNo}: thiếu Số PO.`);if(!r.model_code)errors.push(`Dòng ${r.rowNo}: thiếu Model Code.`);if(!Number.isFinite(r.plan_qty)||r.plan_qty<0)errors.push(`Dòng ${r.rowNo}: Plan Q'ty phải là số không âm.`);if(r.produced_qty!==null&&(!Number.isFinite(r.produced_qty)||r.produced_qty<0))errors.push(`Dòng ${r.rowNo}: Đã SX phải là số không âm.`);if(r.remain_qty!==null&&(!Number.isFinite(r.remain_qty)||r.remain_qty<0))errors.push(`Dòng ${r.rowNo}: Remain phải là số không âm.`);}
-   if(errors.length)throw new Error("Excel KẾ HOẠCH có lỗi, chưa cập nhật dữ liệu.\n"+errors.slice(0,20).join("\n"));
-   if(!rows.length)throw new Error("Không tìm thấy dữ liệu KẾ HOẠCH trong file Excel.");
-   const {error}=await db.from("material_production_plans").upsert(rows.map(({rowNo,...r})=>r),{onConflict:"plan_date,kit_code,po_number,po_type,model,model_code"});
-   if(error)throw new Error("Không cập nhật được KẾ HOẠCH: "+error.message);
-   notify("Đã import/cập nhật "+rows.length+" dòng KẾ HOẠCH; bỏ qua "+excludedUPL+" dòng có Số PO bắt đầu UPL.");await loadAll();return;
-  }
 
   if(currentTab==="CODE"){
    const rows=items.map((r,i)=>({
