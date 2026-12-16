@@ -38,6 +38,17 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 .badge.in{background:#ecfdf3;color:#027a48}.badge.out{background:#fef3f2;color:#b42318}
 .entry-panel{border:1px solid #dbe5f2;background:#f8fbff;border-radius:11px;padding:15px;margin:14px 0 16px}
 .entry-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.rear-stock-preview{margin-top:12px;padding:12px;border:1px solid #dbe5f2;border-radius:9px;background:white;min-width:0}
+.rear-stock-title{font-weight:700;font-size:13px;color:var(--navy);overflow-wrap:anywhere;margin-bottom:9px}
+.rear-stock-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:8px}
+.rear-stock-item{padding:9px 12px;border:1px solid var(--line);border-radius:8px;min-width:0;background:#f8fafc}
+.rear-stock-item.selected{border:1px solid #60a5fa;background:#eff6ff}
+.rear-stock-item small{display:block;font-size:12px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+.rear-stock-item .rear-stock-qty{display:block;font-size:20px;font-weight:750;color:var(--navy);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.rear-stock-item .rear-stock-qty.negative{color:#b42318}
+.rear-stock-feedback{font-weight:650;font-size:13px;margin:9px 0 0;overflow-wrap:anywhere;color:#027a48}
+.rear-stock-feedback.warn{color:#b42318}.rear-stock-feedback.neutral{color:var(--muted);font-weight:500}
+@media(max-width:520px){.rear-stock-preview{padding:10px}.rear-stock-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.rear-stock-item{padding:8px}.rear-stock-item .rear-stock-qty{font-size:18px}}
 .entry-head h3{font-size:15px;margin:0 0 4px}.inline-grid{display:grid;grid-template-columns:repeat(3,minmax(160px,1fr));gap:12px}
 .inline-grid .field{display:flex;flex-direction:column;gap:6px}.inline-grid .field label{font-size:12px;color:#475467;font-weight:700}
 .autocomplete{position:relative}.suggestions{position:absolute;z-index:20;left:0;right:0;top:100%;max-height:220px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 20px #10182820;display:none}.suggestions.show{display:block}.suggestion{padding:9px 11px;cursor:pointer;border-bottom:1px solid #eef2f6;font-size:13px}.suggestion:last-child{border-bottom:0}.suggestion:hover{background:#eff6ff}.suggestion small{color:#667085;margin-left:8px}
@@ -160,7 +171,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
     </nav>
     <div id="entryPanel" class="entry-panel hidden">
       <div class="entry-head"><div><h3 id="entryTitle">Nhập giao dịch</h3><p class="hint">Nhập thông tin trực tiếp tại đây. Bản nháp tự lưu trên trình duyệt, kể cả khi cập nhật website hoặc nhấn Ctrl+F5.</p></div><button type="button" class="secondary" id="clearEntryBtn">Làm mới form</button></div>
-      <form id="inlineForm"><div id="inlineFields" class="inline-grid"></div><div class="entry-actions"><button type="submit">Lưu dữ liệu</button></div></form>
+      <form id="inlineForm"><div id="inlineFields" class="inline-grid"></div><section id="rearStockPreview" class="rear-stock-preview hidden" aria-label="Tồn của Code tại REAR" role="status"></section><div class="entry-actions"><button type="submit">Lưu dữ liệu</button></div></form>
     </div>
     <section class="panel hidden" id="handoverPanel" style="margin:14px 0">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
@@ -499,6 +510,40 @@ function signed(t){
 function availableStock(area,code,itemType,excludeId=null){
  return transactions.filter(t=>t.area===area&&String(t.code||"").toUpperCase()===String(code||"").toUpperCase()&&(area==="IQC"||area==="RMA"||t.item_type===itemType)&&t.id!==excludeId&&(t.transfer_status!=="pending"||t.movement==="Xuất")).reduce((sum,t)=>sum+signed(t),0);
 }
+function rearStockForCode(code,itemType,excludeId=null){
+ const key=String(code||"").trim().toUpperCase();
+ const actual=transactions.filter(t=>t.area==="REAR"&&String(t.code||"").toUpperCase()===key&&t.item_type===itemType&&t.transfer_status!=="pending").reduce((sum,t)=>sum+signed(t),0);
+ return {actual,available:availableStock("REAR",key,itemType,excludeId)};
+}
+function updateRearStockPreview(){
+ const panel=$("rearStockPreview"),form=$("inlineForm");
+ if(!panel)return;
+ const hide=()=>{panel.classList.add("hidden");panel.innerHTML="";delete panel.dataset.stockHtml;};
+ if(!form||!session?.user?.id||form.dataset.kind!=="tx"||form.dataset.owner!==session.user.id||currentTab!=="REAR"||areaSubTab.REAR!=="XUAT"||!can("REAR","view")||!(can("REAR","out")||(editId!==null&&can("REAR","edit")))||form.querySelector('[name="area"]')?.value!=="REAR"){hide();return;}
+ const val=name=>String(form.querySelector('[name="'+name+'"]')?.value??"").trim();
+ const code=val("code").toUpperCase(),movement=val("movement"),selected=val("item_type"),rawQty=val("qty");
+ if(!code||movement==="Nhập"){hide();return;}
+ const show=html=>{panel.classList.remove("hidden");if(panel.dataset.stockHtml!==html){panel.innerHTML=html;panel.dataset.stockHtml=html;}};
+ const title=`<div class="rear-stock-title">Tồn REAR · ${esc(code)}</div>`;
+ if(!warehouseReady){show(title+'<p class="rear-stock-feedback neutral">Chưa đồng bộ tồn. Vui lòng chờ cập nhật hoặc bấm Làm mới.</p>');return;}
+ if(!codes.some(c=>String(c.code||"").toUpperCase()===code)){show(title+'<p class="rear-stock-feedback neutral">Chọn đúng Code trong danh sách BOM để xem tồn.</p>');return;}
+ const validType=typeOptionsForArea("REAR").includes(selected);
+ // The two REAR summary types stay visible; other types only appear when selected.
+ const types=[...new Set(["OK","Đầu Chuyền",...(validType?[selected]:[])])];
+ const info=types.map(type=>({type,...rearStockForCode(code,type,editId)}));
+ const fmtEA=value=>fmt(value)+" EA";
+ const cards=info.map(item=>`<div class="rear-stock-item${item.type===selected?" selected":""}"><b>${esc(item.type)}</b><small>Tồn thực tế</small><span class="rear-stock-qty${item.actual<0?" negative":""}">${fmtEA(item.actual)}</span><small>${editId!==null?"Khả dụng khi sửa":"Có thể xuất"}: <b>${fmtEA(item.available)}</b></small></div>`).join("");
+ let feedback="Chọn Loại để kiểm tra số lượng có thể xuất.", cls="neutral";
+ if(validType){
+  const qty=rawQty===""?NaN:Number(rawQty),available=info.find(x=>x.type===selected).available;
+  if(available<=0){feedback="Không có tồn khả dụng để xuất loại "+selected+".";cls="warn";}
+  else if(Number.isFinite(qty)&&qty>0){
+   if(qty>available){feedback="Không đủ tồn "+selected+" — thiếu "+fmtEA(qty-available)+".";cls="warn";}
+   else{feedback="Dự kiến còn "+fmtEA(available-qty)+" khả dụng sau khi xuất "+fmtEA(qty)+".";cls="";}
+  }else{feedback="Có thể xuất tối đa "+fmtEA(available)+" loại "+selected+".";cls="";}
+ }
+ show(title+`<div class="rear-stock-grid">${cards}</div><p class="rear-stock-feedback ${cls}">${esc(feedback)}</p>`);
+}
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
 function modelMap(){return new Map(codes.map(c=>[c.code,c.model||""]))}
 let activeAppUserId=null,appLoadPromise=null,appGeneration=0;
@@ -508,6 +553,7 @@ function resetSessionForms(){
  editId=null;txSelectedDates.clear();transferPeerByRef=new Map();
  areaSubTab={REAR:"XUAT",RMA:"XUAT",FG:"XUAT",WD:"XUAT"};iqcSubTab="XUAT";selectedPlanDate="";
  for(const id of ["modal","changePasswordModal"])$(id).classList.remove("open");
+ updateRearStockPreview();
 }
 async function processAuthSession(nextSession,force=false){
  const oldUid=session?.user?.id,newUid=nextSession?.user?.id;
@@ -1093,6 +1139,7 @@ function confirmIqcReceipt(id){return processHandover(id,"IQC");}
 function confirmRmaReceipt(id){return processHandover(id,"RMA");}
 function rejectReceipt(id){return processHandover(id,null,true);}
 function updateStats(){
+ updateRearStockPreview();
  if(!warehouseReady||(!isAdmin&&can("STOCK","view")&&globalStockRows===null)){
   $("sQty").textContent="—";$("sIn").textContent="—";$("sOut").textContent="—";return;
  }
@@ -1192,6 +1239,7 @@ function openTx(row=null,restoreDraft=true){
  bindAutocomplete($("inlineFields"));
  if(!row&&restoreDraft)applyTxDraft(area);
  $("inlineForm").dataset.kind="tx";$("inlineForm").dataset.owner=session?.user?.id||"";$("entryPanel").classList.remove("hidden");
+ updateRearStockPreview();
 }
 function resetTxFormAfterSave(area,savedDate){
  const form=$("inlineForm");
@@ -1208,6 +1256,7 @@ function resetTxFormAfterSave(area,savedDate){
   }else el.value="";
  });
  form.querySelectorAll(".suggestions").forEach(el=>{el.innerHTML="";el.classList.remove("show");});
+ updateRearStockPreview();
 }
 function closeModal(){$("modal").classList.remove("open");$("bomSaveMsg").textContent="";editId=null}
 async function deleteCode(code){
@@ -1919,6 +1968,7 @@ function updatePermissionControls(){
  const entryAllowed=areaTab&&entrySubTab&&(can(tab,"in")||can(tab,"out")||(editId!==null&&can(tab,"edit")));
  $("entryPanel").classList.toggle("hidden",!entryAllowed);
  const submit=$("inlineForm").querySelector('button[type="submit"]');if(submit)submit.disabled=!entryAllowed;
+ updateRearStockPreview();
 }
 
 function openCreateAccount(){
@@ -2099,6 +2149,8 @@ $("templateBtn").onclick=downloadTemplate;$("exportBtn").onclick=exportExcel;
 $("excelFile").onchange=e=>{if(e.target.files[0])importExcel(e.target.files[0])};
 // Tự lưu bản nháp nhập liệu vào localStorage khi gõ/chọn trường; giữ lại qua Ctrl+F5 và cập nhật website cùng domain.
 $("inlineForm").addEventListener("input",saveTxDraft);
+$("inlineForm").addEventListener("input",updateRearStockPreview);
+$("inlineForm").addEventListener("change",updateRearStockPreview);
 $("inlineForm").addEventListener("change",saveTxDraft);
 $("inlineForm").addEventListener("focusout",saveTxDraft);
 window.addEventListener("pagehide",saveTxDraft);
