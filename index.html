@@ -108,8 +108,8 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 <body>
 <header><div><h1>MM MATERIAL MANAGEMENT</h1><small>ILSUNGTECH · SHIFT TÂM</small></div><div id="userState">Chưa đăng nhập</div></header>
 <div id="loginBox" class="panel">
-  <h2>Đăng nhập hệ thống</h2><p class="hint">Đăng nhập bằng mã nhân viên hoặc Gmail và mật khẩu.</p>
-  <div class="loginfields"><input id="email" type="text" placeholder="Mã nhân viên hoặc Gmail" autocomplete="username" required><input id="password" type="password" placeholder="Mật khẩu"><button id="loginBtn">Đăng nhập</button></div>
+  <h2>Đăng nhập hệ thống</h2><p class="hint">Dùng mã nhân viên hoặc email đăng ký của cùng một tài khoản, với cùng mật khẩu.</p>
+  <div class="loginfields"><input id="email" type="text" placeholder="Mã nhân viên hoặc Email" autocomplete="username" autocapitalize="none" spellcheck="false" required><input id="password" type="password" placeholder="Mật khẩu" autocomplete="current-password"><button id="loginBtn">Đăng nhập</button></div>
   <p id="loginMsg" class="hint"></p>
 </div>
 <main id="app" class="wrap hidden">
@@ -211,7 +211,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       <button class="secondary" id="backFromAccounts">Quay lại TỒN</button>
     </div>
     <div class="toolbar"><input id="accountSearch" type="search" placeholder="Tìm mã nhân viên, họ tên hoặc Gmail..."><button class="secondary" id="reloadAccountsBtn">Đồng bộ tài khoản Supabase</button><button id="createAccountBtn">+ Tạo tài khoản</button></div><p class="hint" id="accountSyncInfo">Danh sách gồm tài khoản Auth đã đăng ký và hồ sơ nhân viên đã liên kết.</p>
-    <div class="tablewrap"><table style="min-width:850px"><thead><tr><th>Mã nhân viên</th><th>Họ tên</th><th>Gmail đăng nhập</th><th>Trạng thái</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody id="accountsBody"><tr><td colspan="6" class="empty">Chưa tải danh sách</td></tr></tbody></table></div>
+    <div class="tablewrap"><table style="min-width:850px"><thead><tr><th>Mã nhân viên</th><th>Họ tên</th><th>Email đăng nhập</th><th>Trạng thái</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead><tbody id="accountsBody"><tr><td colspan="6" class="empty">Chưa tải danh sách</td></tr></tbody></table></div>
     <p class="hint" style="margin-top:12px">Khóa tài khoản sẽ chặn quyền truy cập dữ liệu qua hàm mm_is_active() / RLS. Không xóa tài khoản Auth hoặc dữ liệu kho.</p>
   </section>
 </main>
@@ -219,11 +219,11 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 <div class="modal" id="modal"><div class="dialog"><h2 id="modalTitle">Thêm dữ liệu</h2><form id="dataForm"><div id="formFields" class="formgrid"></div><p id="bomSaveMsg" class="hint" role="status" style="color:var(--red);overflow-wrap:anywhere"></p><div class="dialogfoot"><button type="button" class="secondary" id="cancelBtn">Hủy</button><button type="submit">Lưu dữ liệu</button></div></form></div></div>
 
 <div class="modal" id="createAccountModal"><div class="dialog" style="width:min(980px,100%)">
-<h2>TẠO TÀI KHOẢN NHÂN VIÊN</h2><p class="hint">Tài khoản sẽ được tạo trong Supabase Authentication và liên kết hồ sơ, phân quyền.</p>
+<h2>TẠO TÀI KHOẢN NHÂN VIÊN</h2><p class="hint">Nhập cả ID và email để nhân viên đăng nhập bằng một trong hai, dùng chung mật khẩu và phân quyền.</p>
 <form id="createAccountForm"><div class="formgrid">
-<div class="field"><label>Mã nhân viên (không bắt buộc)</label><input name="employee_id" maxlength="40" placeholder="Nhập mã nhân viên nếu có"></div>
+<div class="field"><label>Mã nhân viên (ID)</label><input name="employee_id" required maxlength="40" placeholder="Nhập mã nhân viên"></div>
 <div class="field"><label>Họ và tên</label><input name="full_name" required maxlength="120"></div>
-<div class="field full"><label>Gmail đăng nhập (không bắt buộc)</label><input name="email" type="email" placeholder="Nhập Gmail nếu có"></div>
+<div class="field full"><label>Email đăng nhập</label><input name="email" type="email" required maxlength="254" placeholder="Email của nhân viên"></div>
 <div class="field"><label>Mật khẩu ban đầu</label><input value="123456" readonly></div>
 <div class="field"><label>Trạng thái</label><input value="Đang hoạt động" readonly></div></div>
 <div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="createSelectAll">Chọn tất cả quyền</button><button type="button" class="secondary" id="createClearAll">Bỏ tất cả quyền</button></div>
@@ -233,6 +233,19 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="./config.js"></script>
+<div class="modal" id="employeeLoginModal"><div class="dialog" style="width:min(510px,100%)">
+ <h2>Cập nhật ID / Email đăng nhập</h2>
+ <p class="hint" id="employeeLoginTarget"></p>
+ <form id="employeeLoginForm">
+  <div class="formgrid">
+   <div class="field full"><label>Mã nhân viên (ID)</label><input name="employee_id" required maxlength="40" autocomplete="off"></div>
+   <div class="field full"><label>Email đăng nhập</label><input name="email" type="email" required maxlength="254" autocomplete="off"></div>
+  </div>
+  <p class="hint">Chỉ dùng email đúng của nhân viên. Nếu đổi email, email cũ không còn dùng để đăng nhập. Mật khẩu và phân quyền giữ nguyên.</p>
+  <p id="employeeLoginMsg" class="hint" role="status"></p>
+  <div class="dialogfoot"><button type="button" class="secondary" id="cancelEmployeeLogin">Hủy</button><button type="submit" id="saveEmployeeLogin">Lưu ID / Email</button></div>
+ </form>
+</div></div>
 <div class="modal" id="adminResetPasswordModal"><div class="dialog" style="width:min(460px,100%)">
  <h2>ADM – RESET MẬT KHẨU NHÂN VIÊN</h2>
  <p class="hint" id="adminResetTarget"></p>
@@ -1643,11 +1656,12 @@ const ADMIN_EMAIL="tamtungtien95@gmail.com";
 const PERM_TABS=[ ["STOCK","TỒN"],["PLAN","PLAN"],["REAR","REAR"],["IQC","IQC"],["FG","THÀNH PHẨM"],["WD","WD"],["RMA","RMA"],["HISTORY","LỊCH SỬ"],["CODE","BOM"],["KHOACH","KẾ HOẠCH"] ];
 const PERM_ACTIONS=[["view","Xem"],["in","Nhập"],["out","Xuất"],["edit","Sửa"],["delete","Xóa"],["excel","Excel"],["add","Thêm"]];
 let isAdmin=false, myPermissions={}, accountCache=[], editingAccountId=null, editingAccountRow=null, editingAccountMode="edit";
-let accountLoadJob=null, accountListReady=false;
+let accountLoadJob=null, accountListReady=false, editingLoginRow=null, savingLogin=false;
 function resetAccountView(){
  accountLoadJob=null;accountListReady=false;accountCache=[];
  editingAccountId=null;editingAccountRow=null;editingAccountMode="edit";
- for(const id of ['accountModal','createAccountModal','adminResetPasswordModal']) $(id).classList.remove('open');
+ editingLoginRow=null;
+ for(const id of ['accountModal','createAccountModal','adminResetPasswordModal','employeeLoginModal']) $(id).classList.remove('open');
  $('adminResetPasswordForm').reset();
  $('accountSearch').value='';$('accountSearch').disabled=true;
  $('reloadAccountsBtn').disabled=false;$('createAccountBtn').disabled=false;
@@ -1823,8 +1837,8 @@ async function loadAccounts(){
    for(const u of authUsers){
     const p=profileMap.get(u.id);
     // Ưu tiên email từ Auth đã xác thực, không dùng email hồ sơ cũ để nhận diện ADM.
-    merged.push(p?{...p,email:u.email||p.email||'',created_at:p.created_at||u.created_at,is_linked:true}
-      :{user_id:u.id,employee_id:'',full_name:'',email:u.email||'',is_active:false,created_at:u.created_at,is_linked:false,last_sign_in_at:u.last_sign_in_at});
+    merged.push(p?{...p,email:u.email||p.email||'',auth_email:u.email||'',created_at:p.created_at||u.created_at,is_linked:true}
+      :{user_id:u.id,employee_id:'',full_name:'',email:u.email||'',auth_email:u.email||'',is_active:false,created_at:u.created_at,is_linked:false,last_sign_in_at:u.last_sign_in_at});
    }
    for(const p of profiles)if(!authMap.has(p.user_id))merged.push({...p,is_linked:true,auth_missing:true});
    accountCache=merged;accountListReady=true;search.disabled=false;
@@ -1852,15 +1866,61 @@ function renderAccounts(){
   const admin=String(x.email||'').toLowerCase()===ADMIN_EMAIL;
   const status=x.is_linked?(x.is_active?'Đang hoạt động':'Đã khóa'):'Chưa liên kết hồ sơ';
   const statusClass=x.is_linked?(x.is_active?'in':'out'):'';
-  const action=admin?'<span class="hint">Tài khoản quản trị – không chỉnh sửa</span>':
-    (x.is_linked?`<button class="secondary" data-account-edit="${esc(x.user_id)}">Phân quyền</button> <button class="secondary" data-account-reset="${esc(x.user_id)}">Reset mật khẩu</button> <button class="${x.is_active?'danger':'secondary'}" data-account-toggle="${esc(x.user_id)}">${x.is_active?'Khóa':'Mở khóa'}</button>`:
+  const action=admin?'<span class="hint">Tài khoản quản trị – không chỉnh sửa</span>':x.auth_missing?'<span class="hint">Thiếu tài khoản Auth</span>':
+    (x.is_linked?`<button class="secondary" data-account-edit="${esc(x.user_id)}">Phân quyền</button> <button class="secondary" data-account-login="${esc(x.user_id)}">ID / Email</button> <button class="secondary" data-account-reset="${esc(x.user_id)}">Reset mật khẩu</button> <button class="${x.is_active?'danger':'secondary'}" data-account-toggle="${esc(x.user_id)}">${x.is_active?'Khóa':'Mở khóa'}</button>`:
     `<button class="secondary" data-account-link="${esc(x.user_id)}">Liên kết hồ sơ</button>`);
   return `<tr><td><b>${esc(x.employee_id||'—')}</b></td><td>${esc(x.full_name||'—')}</td><td>${esc(x.email||'')}</td><td><span class="badge ${statusClass}">${status}</span>${admin?' <span class="badge">ADM</span>':''}</td><td>${esc(String(x.created_at||'').slice(0,10))}</td><td>${action}</td></tr>`;
  }).join(''):'<tr><td colspan="6" class="empty">Không tìm thấy tài khoản</td></tr>';
  document.querySelectorAll('[data-account-edit]').forEach(b=>b.onclick=()=>editAccount(b.dataset.accountEdit));
+ document.querySelectorAll('[data-account-login]').forEach(b=>b.onclick=()=>openEmployeeLogin(b.dataset.accountLogin));
  document.querySelectorAll('[data-account-toggle]').forEach(b=>b.onclick=()=>toggleAccount(b.dataset.accountToggle));
  document.querySelectorAll('[data-account-reset]').forEach(b=>b.onclick=()=>openAdminResetPassword(b.dataset.accountReset));
  document.querySelectorAll('[data-account-link]').forEach(b=>b.onclick=()=>linkAuthAccount(b.dataset.accountLink));
+}
+function validateLoginAliases(employeeId,email){
+ if(!employeeId||employeeId.length>40||/[@\s\x00-\x1F]/.test(employeeId))return "Nhập mã nhân viên hợp lệ (không chứa khoảng trắng hoặc @).";
+ if(email.length>254||!/^([^\s@]+)@([^\s@]+)\.([^\s@]+)$/.test(email))return "Nhập email hợp lệ.";
+ if(email===ADMIN_EMAIL)return "Không thay đổi hoặc sử dụng lại email ADM.";
+ return "";
+}
+function openEmployeeLogin(userId){
+ if(!isAdmin||savingLogin)return;
+ const row=accountCache.find(x=>x.user_id===userId);
+ if(!row||!row.is_linked||row.auth_missing||String(row.email||"").toLowerCase()===ADMIN_EMAIL)return;
+ editingLoginRow=row;
+ const form=$("employeeLoginForm");form.reset();
+ form.elements.employee_id.value=row.employee_id||"";
+ form.elements.email.value=row.auth_email||"";
+ $("employeeLoginTarget").textContent=row.full_name||row.employee_id||row.email;
+ $("employeeLoginMsg").textContent="";
+ $("employeeLoginModal").classList.add("open");
+}
+async function saveEmployeeLogin(e){
+ e.preventDefault();
+ if(!isAdmin||!editingLoginRow||savingLogin)return;
+ const row=editingLoginRow,uid=session?.user?.id,generation=appGeneration;
+ const f=new FormData(e.target),employeeId=String(f.get("employee_id")||"").trim(),email=String(f.get("email")||"").trim().toLowerCase();
+ const validation=validateLoginAliases(employeeId,email);
+ if(validation){$("employeeLoginMsg").textContent=validation;return;}
+ if(accountCache.some(x=>x.user_id!==row.user_id&&(String(x.employee_id||"")===employeeId||String(x.auth_email||"").toLowerCase()===email))){
+  $("employeeLoginMsg").textContent="ID hoặc email đã thuộc tài khoản khác.";return;
+ }
+ if(!confirm("Xác nhận ID và email đúng của nhân viên này? Mật khẩu và phân quyền sẽ không thay đổi."))return;
+ savingLogin=true;$("saveEmployeeLogin").disabled=true;$("cancelEmployeeLogin").disabled=true;
+ $("employeeLoginMsg").textContent="Đang cập nhật và xác minh...";
+ const current=()=>accountSessionMatches(uid,generation)&&editingLoginRow===row;
+ try{
+  const result=await invokeAdminFunction("admin-update-employee-login",{
+   user_id:row.user_id,employee_id:employeeId,email,
+   expected_employee_id:String(row.employee_id??""),expected_email:String(row.auth_email||"")
+  });
+  if(!current())return;
+  if(result?.user_id!==row.user_id||result.employee_id!==employeeId||result.email!==email)throw new Error("Chưa xác minh được kết quả. Đồng bộ danh sách và kiểm tra lại.");
+  editingLoginRow=null;$("employeeLoginModal").classList.remove("open");
+  notify("Đã cập nhật ID và email trên cùng tài khoản. Mật khẩu và phân quyền giữ nguyên.");
+  await loadAccounts();
+ }catch(error){if(current())$("employeeLoginMsg").textContent=error.message||String(error);}
+ finally{savingLogin=false;$("saveEmployeeLogin").disabled=false;$("cancelEmployeeLogin").disabled=false;}
 }
 async function linkAuthAccount(userId){
  const row=accountCache.find(x=>x.user_id===userId);if(!row||row.is_linked)return;
@@ -2004,13 +2064,17 @@ async function submitCreateAccount(e){
  const f=new FormData(e.target);
  const payload={employee_id:String(f.get('employee_id')||'').trim(),full_name:String(f.get('full_name')||'').trim(),email:String(f.get('email')||'').trim().toLowerCase(),password:'123456',permissions:readCreatePermissionMatrix()};
  if(Object.values(payload.permissions).some(p=>!p.view&&Object.entries(p).some(([k,v])=>k!=='view'&&v))){notify('Vui lòng tích quyền Xem cho các tab đã cấp quyền thao tác.',true);return;}
- if(!payload.employee_id&&!payload.email){notify('Vui lòng nhập ít nhất Mã nhân viên hoặc Gmail.',true);return;}
+ const aliasError=validateLoginAliases(payload.employee_id,payload.email);
+ if(aliasError){notify(aliasError,true);return;}
+ if(accountCache.some(x=>String(x.employee_id||'')===payload.employee_id||String(x.auth_email||x.email||'').toLowerCase()===payload.email)){notify('ID hoặc email đã thuộc tài khoản khác.',true);return;}
  if(!payload.full_name){notify('Vui lòng nhập họ và tên nhân viên.',true);return;}
  if(payload.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)){notify('Gmail không hợp lệ.',true);return;}
  $('submitCreateAccount').disabled=true;$('createAccountMsg').textContent='Đang tạo tài khoản...';
  try{
   await invokeAdminFunction('admin-create-employee',payload);
-  $('createAccountModal').classList.remove('open');notify('Đã tạo tài khoản thành công. Mật khẩu ban đầu: 123456.');await loadAccounts();
+  $('createAccountModal').classList.remove('open');await loadAccounts();
+  if(accountListReady&&accountCache.some(x=>x.is_linked&&!x.auth_missing&&String(x.employee_id||'')===payload.employee_id&&String(x.auth_email||'').toLowerCase()===payload.email))notify('Đã tạo tài khoản có cả ID và email. Mật khẩu ban đầu: 123456.');
+  else notify('Đã gửi lệnh tạo tài khoản nhưng chưa xác minh đủ ID và email. Đồng bộ danh sách; nếu tài khoản đã có, dùng ID / Email để kiểm tra, không tạo lại.',true);
  }catch(err){$('createAccountMsg').textContent='Không tạo được tài khoản: '+(err.message||String(err));notify($('createAccountMsg').textContent,true);}
  finally{$('submitCreateAccount').disabled=false;}
 }
@@ -2054,6 +2118,7 @@ document.querySelectorAll("[data-iqc-subtab]").forEach(b=>b.onclick=()=>{
  $("search").value="";currentPage=1;render();updatePermissionControls();void refreshVisibleTransactions(true);
 });
 $("loginBtn").onclick=async()=>{
+ if($("loginBtn").disabled)return;
  if(!db||!db.auth){$("loginMsg").textContent="Supabase chưa khởi tạo. Kiểm tra config.js và tải lại trang.";return;}
  const identifier=$("email").value.trim(),password=$("password").value;
  if(!identifier||!password){$("loginMsg").textContent="Nhập mã nhân viên/Gmail và mật khẩu.";return;}
@@ -2064,7 +2129,11 @@ $("loginBtn").onclick=async()=>{
    if(error)throw error;
   }else{
    const {data,error}=await db.functions.invoke("login-by-employee-id",{body:{employee_id:identifier,password}});
-   if(error)throw new Error(error.message||"Không gọi được chức năng đăng nhập bằng mã nhân viên.");
+   if(error){
+    let detail="";
+    try{const result=await error.context?.clone().json();if(typeof result?.error==="string")detail=result.error;}catch{}
+    throw new Error(detail||"Không đăng nhập được bằng ID. Kiểm tra mã, mật khẩu hoặc cấu hình Edge Function.");
+   }
    if(data?.error)throw new Error(data.error);
    if(!data?.session?.access_token||!data?.session?.refresh_token)throw new Error("Không nhận được phiên đăng nhập hợp lệ.");
    const {error:setError}=await db.auth.setSession({access_token:data.session.access_token,refresh_token:data.session.refresh_token});
@@ -2078,7 +2147,7 @@ $("loginBtn").onclick=async()=>{
   if($("app").classList.contains("hidden"))throw new Error("Đã xác thực nhưng ứng dụng chưa mở. Kiểm tra quyền truy cập và tải lại trang.");
   $("loginMsg").textContent="";
  }catch(err){
-  console.error("Lỗi đăng nhập:",err);
+  console.warn("Đăng nhập không thành công.");
   $("loginBox").classList.remove("hidden");
   $("loginMsg").textContent="Đăng nhập thất bại: "+(err?.message||String(err));
  }finally{btn.disabled=false;btn.textContent="Đăng nhập";}
@@ -2172,6 +2241,9 @@ window.addEventListener("pagehide",saveTxDraft);
 window.addEventListener("beforeunload",saveTxDraft);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")saveTxDraft();});
 
+$("employeeLoginForm").onsubmit=saveEmployeeLogin;
+$("cancelEmployeeLogin").onclick=()=>{if(!savingLogin){editingLoginRow=null;$("employeeLoginModal").classList.remove("open");}};
+$("employeeLoginModal").onclick=e=>{if(e.target===$("employeeLoginModal"))$("cancelEmployeeLogin").click();};
 $('createAccountBtn').onclick=openCreateAccount;
 $('createAccountForm').onsubmit=submitCreateAccount;
 $('cancelCreateAccount').onclick=()=>$('createAccountModal').classList.remove('open');
