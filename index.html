@@ -135,6 +135,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       <button class="secondary" id="templateBtn">Tải file mẫu Excel</button>
       <label class="filelabel secondary" for="excelFile">Import Excel</label><input id="excelFile" type="file" accept=".xlsx,.xls,.csv" class="hidden">
       <button class="secondary" id="exportBtn">Export Excel</button>
+      <button type="button" class="danger hidden" id="resetPlanBtn">Reset kế hoạch</button>
       <button class="secondary" id="addBtn">+ Thêm dữ liệu</button>
       <button class="secondary" id="changePasswordBtn">Đổi mật khẩu</button>
       <button class="secondary" id="logoutBtn">Đăng xuất</button>
@@ -229,6 +230,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 <div class="modal" id="accountModal"><div class="dialog" style="width:min(980px,100%)"><h2 id="accountModalTitle">Phân quyền / liên kết tài khoản</h2><form id="accountForm"><div class="formgrid"><div class="field"><label>Mã nhân viên</label><input name="employee_id" required maxlength="40" readonly></div><div class="field"><label>Họ và tên</label><input name="full_name" required maxlength="120"></div><div class="field full"><label>Gmail đăng nhập (không thể thay đổi tại đây)</label><input name="email" type="email" readonly></div><div class="field"><label>Trạng thái tài khoản</label><select name="is_active"><option value="true">Đang hoạt động</option><option value="false">Đã khóa</option></select></div></div><div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="selectAllPermissions">Chọn tất cả quyền</button><button type="button" class="secondary" id="clearAllPermissions">Bỏ tất cả quyền</button></div><h3>Phân quyền theo tab</h3><p class="hint">Đánh dấu từng thao tác được phép. Quyền Excel điều khiển xuất file; quyền nhập/xuất/sửa/xóa còn được kiểm tra ở Supabase RLS.</p><div class="tablewrap"><table class="permission-table" style="min-width:760px"><thead><tr><th>Tab</th><th>Xem</th><th>Nhập</th><th>Xuất</th><th>Sửa</th><th>Xóa</th><th>Excel</th><th>Thêm</th></tr></thead><tbody id="permissionMatrix"></tbody></table></div><p class="hint" id="accountPermissionMsg" role="status"></p><div class="dialogfoot"><button type="button" class="secondary" id="cancelAccountBtn">Hủy</button><button type="submit" id="saveAccountBtn">Lưu phân quyền</button></div></form></div></div>
 <div class="modal" id="modal"><div class="dialog"><h2 id="modalTitle">Thêm dữ liệu</h2><form id="dataForm"><div id="formFields" class="formgrid"></div><p id="bomSaveMsg" class="hint" role="status" style="color:var(--red);overflow-wrap:anywhere"></p><div class="dialogfoot"><button type="button" class="secondary" id="cancelBtn">Hủy</button><button type="submit">Lưu dữ liệu</button></div></form></div></div>
 
+<div class="modal" id="planEditModal"><div class="dialog" style="width:min(850px,100%)"><h2>Sửa dữ liệu kế hoạch</h2><form id="planEditForm"><div id="planEditFields" class="formgrid"></div><p class="hint">Lưu thay thế đúng dòng đang sửa, kể cả khi đổi Plan Date. Không tự cộng số lượng.</p><p class="hint" id="planEditMsg" role="status" style="color:var(--red);overflow-wrap:anywhere"></p><div class="dialogfoot"><button type="button" class="secondary" id="cancelPlanEdit">Hủy</button><button type="submit" id="savePlanEditBtn">Lưu</button></div></form></div></div>
 <div class="modal" id="createAccountModal"><div class="dialog" style="width:min(980px,100%)">
 <h2>TẠO TÀI KHOẢN NHÂN VIÊN</h2><p class="hint">Nhập cả ID và email để nhân viên đăng nhập bằng một trong hai, dùng chung mật khẩu và phân quyền.</p>
 <form id="createAccountForm"><div class="formgrid">
@@ -334,6 +336,7 @@ const tabInfo={
 };
 let db=null,session=null,currentTab="STOCK",codes=[],codeLinks=[],transactions=[],productionPlans=[],planAllocations=[],editId=null,selectedPlanDate="";
 let planBomStatus=null,planRowsReady=false,planBomRequest=0,planBomError="";
+let editingPlan=null;
 let currentPage=1,pageSize=50,iqcSubTab="XUAT",areaSubTab={REAR:"XUAT",RMA:"XUAT",FG:"XUAT",WD:"XUAT"};
 let transferPeerByRef=new Map(), employeeNameMap=new Map(), actorDisplayName="";
 let txRevision=0;
@@ -592,7 +595,8 @@ function resetSessionForms(){
  if(form){delete form.dataset.kind;delete form.dataset.owner; $("inlineFields").innerHTML="";}
  editId=null;txSelectedDates.clear();transferPeerByRef=new Map();
  areaSubTab={REAR:"XUAT",RMA:"XUAT",FG:"XUAT",WD:"XUAT"};iqcSubTab="XUAT";selectedPlanDate="";
- for(const id of ["modal","changePasswordModal"])$(id).classList.remove("open");
+ editingPlan=null;
+ for(const id of ["modal","changePasswordModal","planEditModal"])$(id).classList.remove("open");
  updateTxStockPreview();
 }
 async function processAuthSession(nextSession,force=false){
@@ -935,7 +939,7 @@ function render(){
   data=stockSummary().filter(r=>(!selectedArea||r[areaKey[selectedArea]]!==0)&&(!q||String(r.model||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)));
   $("footHint").textContent=selectedArea?`Đang hiển thị tồn riêng khu vực ${selectedArea}. Chọn “Tất cả khu vực” để xem tồn tổng hợp.`:"Tổng tồn = tồn REAR + tồn IQC + tồn TP + tồn WD + tồn RMA.";
  }else if(currentTab==="PLAN"){
-  headers=["Plan date","Master date","Số PO","Mã Kit","Model Code","Rear","Q'ty","L1","L2","L3","Nợ","Thị trường","Loại PO","Ghi chú Planner","Xác nhận"];
+  headers=["Plandate","Model","Code","Rear","Q'ty"];
   const rearModelMap=modelMap(),planRows=[];
   plansForSelectedDate().forEach(plan=>{
    const modelCode=String(plan.model_code||"").trim().toUpperCase();if(!modelCode)return;
@@ -945,12 +949,12 @@ function render(){
     planRows.push({plan,rear:rearCode,rearModel:String(rearModelMap.get(rearCode)||plan.model||"").trim(),qty:n(plan.plan_qty),l1:n(saved.l1),l2:n(saved.l2),l3:n(saved.l3),key});
    });
   });
-  data=planRows.filter(r=>!q||[planDateOf(r.plan),r.plan.master,r.plan.po_number,r.plan.kit_code,r.plan.model_code,r.rear,r.plan.market,r.plan.po_type,r.plan.planner_note].some(v=>String(v??"").toLowerCase().includes(q)));
-  $("footHint").textContent="Rear tự liên kết theo Model Code trong BOM. Nhập L1/L2/L3 trực tiếp rồi bấm Xác nhận để lưu; Nợ = L1 + L2 + L3 − Q'ty và tự cập nhật. Nợ âm hiển thị màu đỏ.";
+  data=planRows.filter(r=>!q||[planDateOf(r.plan),r.plan.master,r.plan.po_number,r.plan.kit_code,r.plan.model,r.plan.model_code,r.rear,r.plan.market,r.plan.po_type,r.plan.planner_note].some(v=>String(v??"").toLowerCase().includes(q)));
+  $("footHint").textContent="Code là Model Code trong kế hoạch; Rear lấy theo BOM. Q'ty là số lượng kế hoạch, không tính PO bắt đầu bằng UPL.";
  }else if(currentTab==="KHOACH"){
-  headers=["Plan Date","Mã Kit","Số PO","Loại PO","Model","Model Code","BOM","Plan Q'ty","Ghi chú Planner"];
+  headers=["Plan Date","Mã Kit","Số PO","Loại PO","Model","Model Code","BOM","Plan Q'ty","Ghi chú Planner",...(can("KHOACH","add")?["Thao tác"]:[])];
   data=plansForSelectedDate(true).filter(r=>!q||[planDateOf(r),r.kit_code,r.po_number,r.po_type,r.model,r.model_code,r.planner_note].some(v=>String(v??"").toLowerCase().includes(q)));
-  $("footHint").textContent="KẾ HOẠCH lưu cả UPL và số lượng âm. PLAN phân bổ chỉ tính các PO không bắt đầu bằng UPL. Export Excel có đủ trường dữ liệu input.";
+  $("footHint").textContent="KẾ HOẠCH lưu cả UPL và số lượng âm. Import cập nhật dòng trùng khóa; chọn Sửa để đổi dữ liệu hoặc Plan Date. PLAN không tính PO bắt đầu bằng UPL.";
  }else if(currentTab==="CODE"){
   headers=["Code tổng","Code","Des","MODEL","Ngày tạo","Thao tác"];data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(total=>({...r,code_total:total,code_totals:totals}))}).filter(r=>!q||String(r.code_total||"").toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||String(r.description||"").toLowerCase().includes(q)||String(r.model||"").toLowerCase().includes(q));
   $("footHint").textContent="Nhập danh mục Code trước khi nhập giao dịch kho.";
@@ -1020,10 +1024,9 @@ function render(){
   }
   if(currentTab==="IQC"&&iqcSubTab==="TON")return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(r.total)}</b></td><td>${esc(r.description||"")}</td></tr>`;
   if(currentTab==="PLAN"){
-   const p=r.plan,debt=r.l1+r.l2+r.l3-r.qty,idx=visibleData.indexOf(r);
-   return `<tr><td>${esc(planDateOf(p))}</td><td>${esc(p.master||"")}</td><td>${esc(p.po_number||"")}</td><td>${esc(p.kit_code||"")}</td><td><b>${esc(p.model_code||"")}</b></td><td><b>${esc(r.rear)}</b></td><td class="num">${fmt(r.qty)}</td><td><input type="number" min="0" step="any" value="${r.l1}" data-plan-l1="${idx}" ${can("PLAN","edit")?"":"readonly"} style="width:82px"></td><td><input type="number" min="0" step="any" value="${r.l2}" data-plan-l2="${idx}" ${can("PLAN","edit")?"":"readonly"} style="width:82px"></td><td><input type="number" min="0" step="any" value="${r.l3}" data-plan-l3="${idx}" ${can("PLAN","edit")?"":"readonly"} style="width:82px"></td><td class="num ${debt<0?'plan-debt-negative':''}"><b>${fmt(debt)}</b></td><td>${esc(p.market||p.market_name||"")}</td><td>${esc(p.po_type||"")}</td><td style="white-space:normal;min-width:180px">${esc(p.planner_note||"")}</td><td>${can("PLAN","edit")?`<button type="button" data-plan-save="${idx}">Xác nhận</button>`:'—'}</td></tr>`;
+   return `<tr><td>${esc(planDateOf(r.plan))}</td><td>${esc(r.plan.model||"")}</td><td><b>${esc(r.plan.model_code||"")}</b></td><td><b>${esc(r.rear)}</b></td><td class="num ${r.qty<0?"plan-debt-negative":""}">${fmt(r.qty)}</td></tr>`;
   }
-  if(currentTab==="KHOACH"){const bom=planBomState(r);return `<tr><td>${esc(planDateOf(r))}</td><td>${esc(r.kit_code||"")}</td><td>${esc(r.po_number||"")}</td><td>${esc(r.po_type||"")}</td><td>${esc(r.model||"")}</td><td><b class="${bom===false?"plan-bom-missing":""}">${esc(r.model_code||"")}</b></td><td class="${bom===false?"plan-bom-missing":bom===null?"plan-bom-unknown":""}">${bom===false?"Chưa có BOM":bom===true?"Có BOM":"Chưa kiểm tra"}</td><td class="num ${n(r.plan_qty)<0?"plan-debt-negative":""}">${fmt(r.plan_qty)}</td><td style="white-space:normal;min-width:220px">${esc(r.planner_note||"")}</td></tr>`;}
+  if(currentTab==="KHOACH"){const bom=planBomState(r);return `<tr><td>${esc(planDateOf(r))}</td><td>${esc(r.kit_code||"")}</td><td>${esc(r.po_number||"")}</td><td>${esc(r.po_type||"")}</td><td>${esc(r.model||"")}</td><td><b class="${bom===false?"plan-bom-missing":""}">${esc(r.model_code||"")}</b></td><td class="${bom===false?"plan-bom-missing":bom===null?"plan-bom-unknown":""}">${bom===false?"Chưa có BOM":bom===true?"Có BOM":"Chưa kiểm tra"}</td><td class="num ${n(r.plan_qty)<0?"plan-debt-negative":""}">${fmt(r.plan_qty)}</td><td style="white-space:normal;min-width:220px">${esc(r.planner_note||"")}</td>${can("KHOACH","add")?`<td><button type="button" class="secondary" data-edit-plan="${visibleData.indexOf(r)}">Sửa</button></td>`:""}</tr>`;}
   if(currentTab==="STOCK"){const selectedArea=$("areaFilter").value==="THÀNH PHẨM"?"TP":$("areaFilter").value;const vals=selectedArea?[{label:selectedArea,value:r[selectedArea==="TP"?"FG":selectedArea]}]:[{label:"REAR",value:r.REAR},{label:"IQC",value:r.IQC},{label:"TP",value:r.FG},{label:"WD",value:r.WD},{label:"RMA",value:r.RMA}];const total=selectedArea?vals[0].value:r.total;return `<tr><td>${esc(r.model||"")}</td><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(total)}</b></td>${vals.map(v=>`<td class="num">${fmt(v.value)}</td>`).join("")}<td>${esc(r.description)}</td></tr>`;}
   if(["REAR","RMA","FG","WD"].includes(currentTab)&&areaSubTab[currentTab]==="LICH_SU")return `<tr><td>${esc(formatDateTime(r.created_at||r.trans_date))}</td><td>${esc(r.area)}</td><td><b>${esc(r.code)}</b></td><td class="num">${fmt(r.qty)}</td><td class="num">${r.confirmed_qty==null?"—":fmt(r.confirmed_qty)}</td><td>${esc(r.item_type||"")}</td><td>${esc(r.movement||"")}</td><td>${esc(r.remark||"")}</td><td>${esc(r.created_by_name||employeeNameMap.get(r.created_by)||"—")}</td><td>${esc(r.confirmed_by_name||employeeNameMap.get(r.confirmed_by)||"—")}</td><td>${txHistoryActions(r)}</td></tr>`;
   if(["REAR","FG","WD","RMA"].includes(currentTab)){const cols=(currentTab==="REAR"&&areaSubTab.REAR==="TON")?["OK","Đầu Chuyền"]:typeDisplayOptionsForArea(tabInfo[currentTab].area);return `<tr><td>${esc(r.model)}</td><td><b>${esc(r.code)}</b></td><td class="num"><b>${fmt(r.total)}</b></td>${cols.map(x=>`<td class="num">${fmt(r.byType[x]||0)}</td>`).join("")}<td>${esc(r.description)}</td></tr>`;}
@@ -1031,6 +1034,7 @@ function render(){
   const noTotal=["REAR","IQC","WD","RMA"].includes(currentTab);
   return `<tr><td>${esc(currentTab==="HISTORY"?formatDateTime(r.created_at||r.trans_date):r.trans_date)}</td><td>${esc(r.area)}</td><td><b>${esc(r.code)}</b></td>${noTotal?"":`<td>${esc(r.code_total||"")}</td>`}<td>${esc(cm.get(r.code)||"")}</td><td class="num">${fmt(r.qty)}</td>${currentTab==="HISTORY"?`<td class="num">${r.confirmed_qty==null?"—":fmt(r.confirmed_qty)}</td>`:""}<td>${esc(r.item_type)}</td><td><span class="badge ${r.movement==="Nhập"?"in":"out"}">${esc(r.movement)}</span></td><td>${esc(r.remark)}</td>${currentTab==="HISTORY"?`<td>${esc(r.created_by_name||employeeNameMap.get(r.created_by)||"—")}</td><td>${esc(r.confirmed_by_name||employeeNameMap.get(r.confirmed_by)||"—")}</td><td>${esc(r.vendor||"")}</td><td>${esc(r.box_number||"")}</td>`:""}${currentTab==="HISTORY"?"":`<td>${can(currentTab,"edit")?`<button class="secondary" data-edit-tx="${r.id}">Sửa</button>`:""} ${can(currentTab,"delete")?`<button class="danger" data-del-tx="${r.id}">Xóa</button>`:""}</td>`}</tr>`;
  }).join("");
+ document.querySelectorAll("[data-edit-plan]").forEach(b=>b.onclick=()=>openPlanEdit(visibleData[Number(b.dataset.editPlan)]));
  document.querySelectorAll("[data-plan-save]").forEach(b=>b.onclick=()=>savePlanAllocation(Number(b.dataset.planSave),visibleData));
  document.querySelectorAll("[data-reject-transfer]").forEach(b=>b.onclick=()=>rejectReceipt(b.dataset.rejectTransfer));
  document.querySelectorAll("[data-confirm-rear]").forEach(b=>b.onclick=()=>confirmRearReceipt(b.dataset.confirmRear));
@@ -1715,6 +1719,85 @@ function parsePlanWorkbook(wb){
  const upl=rows.filter(isUplPlan);
  return {sheetName,headerRow:headerRow+1,rows,kitCount:new Set(rows.map(r=>r.kit_code).filter(Boolean)).size,inheritedKitCount,dates:[...new Set(rows.map(r=>r.plan_date))].sort(),uplCount:upl.length,qty:rows.reduce((t,r)=>t+r.plan_qty,0),operationalQty:rows.filter(r=>!isUplPlan(r)).reduce((t,r)=>t+r.plan_qty,0)};
 }
+// V36: Edit source plan rows with an immutable snapshot; reset is explicitly ADM-only.
+const PLAN_EDIT_FIELDS=[
+ ["plan_date","Plan Date","date",true],["model","Model","text",true],["model_code","Model Code","text",true],
+ ["po_number","Số PO","text",true],["kit_code","Mã Kit","text",false],["po_type","Loại PO","text",true],
+ ["plan_qty","Plan Q'ty","number",true],["master","Master date","date",false],
+ ["assigned_line","Line ấn định","text",false],["master_line","Line GMES","text",false],["market","Thị trường","text",false],
+ ["plan_start","Plan Start","text",false],["plan_end","Time hoàn thành PO","text",false],["time_input_latest","Time input muộn nhất","text",false],
+ ["produced_qty","Đã SX","number",false],["remain_qty","Remain","number",false],["plan_status","Plan Status","text",false],["planner_note","Ghi chú Planner","text",false]
+];
+function planEditSnapshot(row){return Object.fromEntries(PLAN_EDIT_FIELDS.map(([key])=>[key,row[key]??null]));}
+function preparePlanEdit(values){
+ const result={};
+ for(const [key,label,type,required] of PLAN_EDIT_FIELDS){
+  let value=String(values[key]??"").trim();
+  if(required&&!value)throw new Error("Vui lòng nhập "+label+".");
+  if(type==="number"){
+   if(value===""){result[key]=null;continue;}
+   const qty=Number(value);
+   if(!Number.isFinite(qty)||(key!=="plan_qty"&&qty<0))throw new Error(label+" không hợp lệ.");
+   result[key]=qty;
+  }else if(type==="date"){result[key]=value?planInputDate(value):null;}
+  else result[key]=key==="model_code"?value.toUpperCase():value;
+ }
+ return result;
+}
+function closePlanEdit(force=false){
+ if(savingForm&&!force)return;
+ editingPlan=null;$("planEditModal").classList.remove("open");$("planEditMsg").textContent="";
+}
+function openPlanEdit(row){
+ if(!row||currentTab!=="KHOACH"||!can("KHOACH","add")||!planRowsReady||!session?.user?.id||savingForm)return;
+ editingPlan={old:planEditSnapshot(row),uid:session.user.id,generation:appGeneration};
+ $("planEditFields").innerHTML=PLAN_EDIT_FIELDS.map(([key,label,type,required])=>{
+  const value=row[key]??"";
+  return `<div class="field"><label for="plan-edit-${key}">${esc(label)}</label><input id="plan-edit-${key}" name="${key}" type="${type}" value="${esc(value)}" ${required?"required":""} ${type==="number"?`step="any" ${key==="plan_qty"?"":'min="0"'}`:""}></div>`;
+ }).join("");
+ $("planEditMsg").textContent="";$("savePlanEditBtn").disabled=false;$("planEditModal").classList.add("open");
+}
+async function savePlanEdit(event){
+ event.preventDefault();
+ const state=editingPlan;if(!state||savingForm)return;
+ const valid=()=>currentTab==="KHOACH"&&session?.user?.id===state.uid&&appGeneration===state.generation&&can("KHOACH","add");
+ if(!valid()||!planRowsReady){$("planEditMsg").textContent="Phiên, quyền hoặc dữ liệu đã thay đổi. Mở lại dòng cần sửa.";return;}
+ let values;
+ try{values=preparePlanEdit(Object.fromEntries(new FormData(event.target).entries()));}catch(e){$("planEditMsg").textContent=e.message;return;}
+ savingForm=true;$("savePlanEditBtn").disabled=true;$("planEditMsg").textContent="Đang lưu...";
+ try{
+  const {data,error}=await db.rpc("mm_v36_edit_plan",{p_old:state.old,p_new:values});
+  if(error)throw new Error(error.code==="PGRST202"||error.code==="42883"?"Chưa cài SQL_UPDATE/V36_PLAN_EDIT_RESET.sql.":error.message);
+  if(!valid())return;
+  if(data?.updated!==1)throw new Error("Chưa xác minh được kết quả lưu. Bấm Làm mới trước khi thử lại.");
+  closePlanEdit(true);selectedPlanDate=values.plan_date;currentPage=1;
+  const refreshed=await loadAll(state.uid,state.generation);
+  if(valid())notify("Đã cập nhật dòng kế hoạch."+(refreshed?"":" Dữ liệu chưa tải lại đầy đủ; bấm Làm mới."),!refreshed);
+ }catch(e){if(valid())$("planEditMsg").textContent="Không lưu được: "+e.message;}
+ finally{savingForm=false;$("savePlanEditBtn").disabled=false;}
+}
+function planResetScope(rows,scope){return scope==="__ALL__"?rows:rows.filter(r=>planDateOf(r)===scope);}
+async function resetPlanData(){
+ if(currentTab!=="KHOACH"||!isAdmin||!can("KHOACH","view")||savingForm||!session?.user?.id)return;
+ if(!planRowsReady){notify("Chưa tải đủ kế hoạch. Bấm Làm mới.",true);return;}
+ const scope=selectedPlanDate,rows=planResetScope(productionPlans,scope);
+ if(!scope||!rows.length){notify("Không có dòng kế hoạch để reset.",true);return;}
+ const label=scope==="__ALL__"?"TẤT CẢ NGÀY":scope,token=scope==="__ALL__"?"RESET ALL":"RESET "+scope;
+ const entered=prompt("Reset "+label+" — xóa "+fmt(rows.length)+" dòng KẾ HOẠCH (bao gồm dòng không khớp tìm kiếm). PLAN sẽ cập nhật theo nguồn. Tồn/BOM/lịch sử và phân bổ cũ giữ nguyên. Nên Export Excel trước.\nNhập chính xác "+token+" để xác nhận:");
+ if(entered!==token)return;
+ const uid=session.user.id,generation=appGeneration,valid=()=>currentTab==="KHOACH"&&session?.user?.id===uid&&appGeneration===generation&&isAdmin;
+ savingForm=true;$("resetPlanBtn").disabled=true;
+ try{
+  const {data,error}=await db.rpc("mm_v36_reset_plan",{p_scope:scope,p_expected:rows.length,p_confirmation:token});
+  if(error)throw new Error(error.code==="PGRST202"||error.code==="42883"?"Chưa cài SQL_UPDATE/V36_PLAN_EDIT_RESET.sql.":error.message);
+  if(!valid())return;
+  if(data?.deleted!==rows.length)throw new Error("Chưa xác minh được kết quả. Làm mới trước khi thao tác lại.");
+  currentPage=1;const refreshed=await loadAll(uid,generation);
+  if(valid())notify("Đã reset "+fmt(data.deleted)+" dòng kế hoạch."+(refreshed?"":" Bấm Làm mới để tải lại."),!refreshed);
+ }catch(e){if(valid())notify("Không reset được: "+e.message,true);}
+ finally{savingForm=false;$("resetPlanBtn").disabled=false;}
+}
+
 function normalizeMovement(value){
  const v=String(value??"").trim().normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
  if(v==="nhap") return "Nhập";
@@ -1741,7 +1824,7 @@ async function importExcel(file){
    if(!contextOK()||!can("KHOACH","add"))throw new Error("Phiên/tab/quyền đã thay đổi; không import.");
    const {data:result,error}=await db.rpc("mm_v31_import_plan",{p_rows:parsed.rows});
    if(error){
-    const detail=error.code==="PGRST202"||error.code==="42883"?"Chưa cài SQL_UPDATE/V31_PLAN_IMPORT.sql.":error.message;
+    const detail=error.code==="PGRST202"||error.code==="42883"?"Chưa cài SQL_UPDATE/V36_PLAN_EDIT_RESET.sql.":error.message;
     throw new Error("Không cập nhật được KẾ HOẠCH: "+detail);
    }
    if(!contextOK())return;
@@ -2238,6 +2321,8 @@ $('adminResetPasswordForm').onsubmit=async e=>{
 
 function updatePermissionControls(){
  const tab=currentTab,areaTab=["REAR","IQC","FG","WD","RMA"].includes(tab);
+ $("resetPlanBtn").classList.toggle("hidden",!(tab==="KHOACH"&&isAdmin));
+ if(tab!=="KHOACH"||!can("KHOACH","add"))closePlanEdit(true);
  const entrySubTab=tab==="IQC"?iqcSubTab==="XUAT":areaSubTab[tab]==="XUAT";
  const canAdd=tab==="CODE"?can("CODE","add"):(tab==="KHOACH"?false:(areaTab&&entrySubTab&&(can(tab,"in")||can(tab,"out"))));
  $("addBtn").classList.toggle("hidden",!canAdd);
@@ -2296,6 +2381,7 @@ function setAccountTab(){
 }
 const originalSetTab=setTab;
 setTab=function(tab){
+ if(tab!=="KHOACH")closePlanEdit(true);
  if(tab==='ACCOUNTS'){if(!isAdmin){notify('Chỉ ADM được quản lý tài khoản.',true);return;}setAccountTab();return;}
  if(!isAdmin&&!myPermissions?.[tab]?.view){notify('Bạn không có quyền xem tab này.',true);return;}
  $('accountsPanel').classList.add('hidden');
@@ -2398,6 +2484,10 @@ $('retryPermissionsBtn').onclick=async()=>{
  }catch(err){showPermissionRecovery('Không tải lại được quyền: '+(err?.message||String(err)));}
  finally{btn.disabled=false;btn.textContent='Tải lại phân quyền';}
 };
+$("planEditForm").onsubmit=savePlanEdit;
+$("cancelPlanEdit").onclick=()=>closePlanEdit();
+$("planEditModal").onclick=e=>{if(e.target===$("planEditModal"))closePlanEdit();};
+$("resetPlanBtn").onclick=resetPlanData;
 $("addBtn").onclick=()=>currentTab==="CODE"?openCode():openTx();
 $("cancelBtn").onclick=closeModal;$("modal").onclick=e=>{if(e.target===$("modal"))closeModal()};
 $("clearEntryBtn").onclick=()=>{clearTxDraft(tabInfo[currentTab].area);editId=null;if(can(currentTab,"in")||can(currentTab,"out"))openTx(null,false);else delete $("inlineForm").dataset.kind;updatePermissionControls();notify("Đã xóa bản nháp nhập liệu.")};
