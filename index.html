@@ -204,7 +204,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
   </section>
 </main>
 <div class="modal" id="accountModal"><div class="dialog" style="width:min(980px,100%)"><h2 id="accountModalTitle">Phân quyền / liên kết tài khoản</h2><form id="accountForm"><div class="formgrid"><div class="field"><label>Mã nhân viên</label><input name="employee_id" required maxlength="40" readonly></div><div class="field"><label>Họ và tên</label><input name="full_name" required maxlength="120"></div><div class="field full"><label>Gmail đăng nhập (không thể thay đổi tại đây)</label><input name="email" type="email" readonly></div><div class="field"><label>Trạng thái tài khoản</label><select name="is_active"><option value="true">Đang hoạt động</option><option value="false">Đã khóa</option></select></div></div><div class="toolbar" style="margin-top:16px"><button type="button" class="secondary" id="selectAllPermissions">Chọn tất cả quyền</button><button type="button" class="secondary" id="clearAllPermissions">Bỏ tất cả quyền</button></div><h3>Phân quyền theo tab</h3><p class="hint">Đánh dấu từng thao tác được phép. Quyền Excel điều khiển xuất file; quyền nhập/xuất/sửa/xóa còn được kiểm tra ở Supabase RLS.</p><div class="tablewrap"><table class="permission-table" style="min-width:760px"><thead><tr><th>Tab</th><th>Xem</th><th>Nhập</th><th>Xuất</th><th>Sửa</th><th>Xóa</th><th>Excel</th><th>Thêm</th></tr></thead><tbody id="permissionMatrix"></tbody></table></div><p class="hint" id="accountPermissionMsg" role="status"></p><div class="dialogfoot"><button type="button" class="secondary" id="cancelAccountBtn">Hủy</button><button type="submit" id="saveAccountBtn">Lưu phân quyền</button></div></form></div></div>
-<div class="modal" id="modal"><div class="dialog"><h2 id="modalTitle">Thêm dữ liệu</h2><form id="dataForm"><div id="formFields" class="formgrid"></div><div class="dialogfoot"><button type="button" class="secondary" id="cancelBtn">Hủy</button><button type="submit">Lưu dữ liệu</button></div></form></div></div>
+<div class="modal" id="modal"><div class="dialog"><h2 id="modalTitle">Thêm dữ liệu</h2><form id="dataForm"><div id="formFields" class="formgrid"></div><p id="bomSaveMsg" class="hint" role="status" style="color:var(--red);overflow-wrap:anywhere"></p><div class="dialogfoot"><button type="button" class="secondary" id="cancelBtn">Hủy</button><button type="submit">Lưu dữ liệu</button></div></form></div></div>
 
 <div class="modal" id="createAccountModal"><div class="dialog" style="width:min(980px,100%)">
 <h2>TẠO TÀI KHOẢN NHÂN VIÊN</h2><p class="hint">Tài khoản sẽ được tạo trong Supabase Authentication và liên kết hồ sơ, phân quyền.</p>
@@ -317,7 +317,7 @@ async function fetchRpcRows(name,args,orders){
   for(const o of orders)query=query.order(o.column,{ascending:o.ascending??true});
   const {data,error}=await query.range(offset,offset+pageSize-1);
   if(error){
-   const detail=(error.code==="PGRST202"||error.code==="42883")?"Chưa cài SQL_UPDATE/V21_READ_HISTORICAL_DATA.sql.":error.message;
+   const detail=(error.code==="PGRST202"||error.code==="42883")?(name.startsWith("mm_v23_")?"Chưa cài SQL_UPDATE/V23_FIX_BOM_WRITE.sql.":"Chưa cài SQL_UPDATE/V21_READ_HISTORICAL_DATA.sql."):error.message;
    throw new Error(name+": "+detail);
   }
   if(!Array.isArray(data))throw new Error(name+": dữ liệu trả về không hợp lệ.");
@@ -563,7 +563,7 @@ async function loadAll(expectedUid=session?.user?.id,expectedGeneration=appGener
  const stillCurrent=()=>expectedGeneration===appGeneration&&session?.user?.id===expectedUid&&request===appDataRequest;
  const jobs=[
   ["Danh mục BOM",()=>fetchMaterialCodes(),rows=>{codes=rows||[]}],
-  ["Liên kết Code tổng",()=>anyView(["CODE","PLAN"])?fetchAllRows("code_total_links","code_total,code",[{column:"code_total"}]):Promise.resolve([]),rows=>{codeLinks=rows||[]}],
+  ["Liên kết Code tổng",()=>anyView(["CODE","PLAN","FG"])?fetchRpcRows("mm_v23_read_code_links",{},[{column:"code_total"},{column:"code"}]):Promise.resolve([]),rows=>{codeLinks=rows||[]}],
   ["Giao dịch kho và tồn",()=>fetchWarehouseData(),result=>{if(warehouseLoad===warehouseRequest&&revision===txRevision)applyWarehouseData(result)}],
   ["Kế hoạch",()=>anyView(["PLAN","KHOACH"])?fetchAllRows("material_production_plans","*",[{column:"created_at",ascending:false}]):Promise.resolve([]),rows=>{productionPlans=rows||[]}],
   ["Phân bổ kế hoạch",()=>can("PLAN","view")?fetchAllRows("material_plan_rear_allocations","*",[{column:"updated_at",ascending:false}]):Promise.resolve([]),rows=>{planAllocations=rows||[]}],
@@ -591,6 +591,7 @@ async function loadAll(expectedUid=session?.user?.id,expectedGeneration=appGener
  }else{
   hideNotify();
  }
+ return errors.length===0;
 }
 
 function setTab(tab){
@@ -772,7 +773,7 @@ function render(){
   const from=$("dateFrom").value,to=$("dateTo").value;
   data=data.filter(r=>(!from||r.trans_date>=from)&&(!to||r.trans_date<=to));
  }
- $("thead").innerHTML="<tr>"+headers.map(h=>`<th class="${["REAR","TP","WD","RMA","Tổng tồn","Tổng","OK","NG","IQC","UPK","TP SX","TP WIP","Tổng nhập","Tổng xuất","Tồn thực tế","Q'ty"].includes(h)?"num":""}">${h}</th>`).join("")+(["STOCK","PLAN","KHOACH","HISTORY","REAR","IQC","FG","WD","RMA"].includes(currentTab)?"":"<th>Thao tác</th>")+"</tr>";
+ $("thead").innerHTML="<tr>"+headers.map(h=>`<th class="${["REAR","TP","WD","RMA","Tổng tồn","Tổng","OK","NG","IQC","UPK","TP SX","TP WIP","Tổng nhập","Tổng xuất","Tồn thực tế","Q'ty"].includes(h)?"num":""}">${h}</th>`).join("")+(["STOCK","PLAN","KHOACH","HISTORY","REAR","IQC","FG","WD","RMA","CODE"].includes(currentTab)?"":"<th>Thao tác</th>")+"</tr>";
  const totalRows=data.length,totalPages=Math.max(1,Math.ceil(totalRows/pageSize));
  currentPage=Math.min(Math.max(1,currentPage),totalPages);
  const startIndex=(currentPage-1)*pageSize,visibleData=data.slice(startIndex,startIndex+pageSize);
@@ -780,7 +781,7 @@ function render(){
  $("pageInfo").textContent=totalRows?`${startIndex+1}-${Math.min(startIndex+pageSize,totalRows)} / ${totalRows} dòng`:"0 dòng";
  $("pageNumbers").textContent=`Trang ${currentPage} / ${totalPages}`;
  $("prevPage").disabled=currentPage<=1;$("nextPage").disabled=currentPage>=totalPages;
- if(!data.length){$("tbody").innerHTML=`<tr><td class="empty" colspan="${headers.length+(["STOCK","PLAN","KHOACH","HISTORY","REAR","IQC","FG","WD","RMA"].includes(currentTab)?0:1)}">${currentTab==="STOCK"&&!warehouseReady?"Chưa tải được dữ liệu tồn. Bấm Làm mới để tải lại.":"Không có dữ liệu"}</td></tr>`;renderHandoverPanel();updateStats();return}
+ if(!data.length){$("tbody").innerHTML=`<tr><td class="empty" colspan="${headers.length+(["STOCK","PLAN","KHOACH","HISTORY","REAR","IQC","FG","WD","RMA","CODE"].includes(currentTab)?0:1)}">${currentTab==="STOCK"&&!warehouseReady?"Chưa tải được dữ liệu tồn. Bấm Làm mới để tải lại.":"Không có dữ liệu"}</td></tr>`;renderHandoverPanel();updateStats();return}
  const cm=codeMap();
  $("tbody").innerHTML=visibleData.map(r=>{
   if(currentTab==="IQC"&&iqcSubTab==="GIAO_DICH"){
@@ -961,7 +962,7 @@ function field(label,name,type="text",value="",required=true,opts=null){
 }
 function openCode(row=null){
  if(row?!can("CODE","edit"):!can("CODE","add")){notify("Bạn không có quyền thao tác Code này.",true);return;}
- editId=row?.code||null;$("modalTitle").textContent=row?"Sửa Code":"Thêm Code";
+ editId=row?.code||null;$("bomSaveMsg").textContent="";$("dataForm").dataset.owner=session?.user?.id||"";$("modalTitle").textContent=row?"Sửa Code":"Thêm Code";
  $("formFields").innerHTML=field("Code tổng (nhiều mã, phân cách bằng dấu phẩy hoặc xuống dòng)","code_totals","text",(row?.code_totals||codeLinks.filter(x=>x.code===row?.code).map(x=>x.code_total)).join(", "),false)+field("Code","code","text",row?.code||"")+field("Des","description","text",row?.description||"",false)+field("MODEL","model","text",row?.model||"",false);
  if(row){const codeInput=$("formFields").querySelector('[name="code"]');if(codeInput)codeInput.readOnly=true;}
  $("modal").classList.add("open");$("dataForm").dataset.kind="code";
@@ -1057,7 +1058,7 @@ function resetTxFormAfterSave(area,savedDate){
  });
  form.querySelectorAll(".suggestions").forEach(el=>{el.innerHTML="";el.classList.remove("show");});
 }
-function closeModal(){$("modal").classList.remove("open");editId=null}
+function closeModal(){$("modal").classList.remove("open");$("bomSaveMsg").textContent="";editId=null}
 async function deleteCode(code){
  if(!can("CODE","delete")){notify("Bạn không có quyền xóa Code.",true);return;}
  if(!confirm("Xóa Code "+code+"? Chỉ xóa được khi Code chưa có giao dịch."))return;
@@ -1078,12 +1079,28 @@ async function deleteTx(id){
 $("dataForm").onsubmit=saveForm;
 $("inlineForm").onsubmit=saveForm;
 let savingForm=false;
+async function saveBomRows(mode,rows){
+ const {data,error}=await db.rpc("mm_v23_save_bom",{p_mode:mode,p_rows:rows});
+ if(error){
+  if(["PGRST202","42883"].includes(error.code))throw new Error("Chưa cài SQL V23. ADM cần chạy SQL_UPDATE/V23_FIX_BOM_WRITE.sql.");
+  throw new Error(error.message||"Không lưu được BOM.");
+ }
+ if(data?.ok!==true)throw new Error("Chưa xác minh được kết quả lưu BOM. Hãy tải lại danh mục.");
+ return data;
+}
 async function saveForm(e){
  e.preventDefault();if(savingForm)return;
  savingForm=true;
  const buttons=[...e.target.querySelectorAll('button[type="submit"],input[type="submit"]')].filter(b=>!b.disabled);
  buttons.forEach(b=>b.disabled=true);
- try{await saveFormCore(e);}catch(error){notify("Không thể hoàn tất thao tác: "+(error.message||error)+". Kiểm tra lịch sử trước khi lưu lại.",true);}
+ const isBom=e.target.dataset.kind==="code",generation=appGeneration;
+ if(isBom)$("bomSaveMsg").textContent="";
+ try{await saveFormCore(e);}catch(error){
+  if(generation!==appGeneration)return;
+  const message="Không thể hoàn tất thao tác: "+(error.message||error)+(isBom?". Kiểm tra danh mục BOM trước khi lưu lại.":". Kiểm tra lịch sử trước khi lưu lại.");
+  if(isBom)$("bomSaveMsg").textContent=message;
+  notify(message,true);
+ }
  finally{savingForm=false;buttons.forEach(b=>b.disabled=false);}
 }
 async function saveFormCore(e){
@@ -1091,23 +1108,17 @@ async function saveFormCore(e){
  const uid=session?.user?.id,generation=appGeneration,tab=currentTab,editing=editId;
  const contextOK=()=>uid===session?.user?.id&&generation===appGeneration&&tab===currentTab;
  if(e.target.dataset.kind==="code"){
-  const code=v.code.trim().toUpperCase();
+  if(tab!=="CODE"||!uid||e.target.dataset.owner!==uid)throw new Error("Biểu mẫu BOM không thuộc phiên đang đăng nhập.");
+  const code=String(v.code||"").trim().toUpperCase();
+  if(!code)throw new Error("Vui lòng nhập Code.");
+  if(editing&&code!==String(editing).trim().toUpperCase())throw new Error("Không được đổi mã Code khi sửa.");
   const totals=[...new Set(String(v.code_totals||"").split(/[\n,;]+/).map(x=>x.trim().toUpperCase()).filter(Boolean))];
-  const target=editId||code;
-  if(editId){
-   const {error:masterError}=await db.from("code_master").update({description:v.description,model:v.model}).eq("code",target);
-   if(masterError){notify(masterError.message,true);return}
-  }else{
-   const existing=codes.find(c=>c.code===code);
-   if(!existing){
-    const {error:masterError}=await db.from("code_master").insert({code_total:"",code,description:v.description,model:v.model});
-    if(masterError){notify(masterError.message,true);return}
-   }
-   // Nếu Code đã tồn tại, chỉ bổ sung liên kết Code tổng; không INSERT lại Code và không ghi đè thông tin cũ.
-  }
-  // Chỉ thêm/cập nhật các cặp liên kết được chọn; giữ nguyên những Code tổng đã liên kết trước đó.
-  if(totals.length){const {error:linkError}=await db.from("code_total_links").upsert(totals.map(code_total=>({code_total,code:target})),{onConflict:"code_total,code"});if(linkError){notify(linkError.message,true);return}}
-  result={error:null};
+  const saved=await saveBomRows(editing?"edit":"add",[{code,description:String(v.description||""),model:String(v.model||""),code_totals:totals}]);
+  if(!contextOK())return;
+  closeModal();const refreshed=await loadAll(uid,generation);
+  if(contextOK()&&refreshed)notify(`Đã lưu BOM ${code}: ${saved.created||0} Code mới, ${saved.updated||0} Code cập nhật, ${saved.links||0} liên kết mới.`);
+  else if(contextOK())notify("BOM đã lưu thành công, nhưng chưa tải lại được một số dữ liệu. Hãy bấm Làm mới, không cần lưu lại.",true);
+  return;
  }else{
   if(!["Nhập","Xuất"].includes(v.movement)||(!v.item_type&&v.area!=="RMA")){notify("Chọn Loại và Tình trạng trước khi lưu.",true);return;}
   v.qty=n(v.qty);v.code=v.code.trim().toUpperCase();v.area=v.area;if(v.area==="RMA")v.item_type="NG";if(!Number.isFinite(v.qty)||v.qty<=0){notify("Q'ty phải là số lớn hơn 0.",true);return}if(v.area==="REAR"&&!String(v.remark||"").trim()){notify("Tab REAR bắt buộc nhập Mục đích trước khi nhập/xuất.",true);return}if(["REAR","IQC","WD","RMA"].includes(v.area))v.code_total="";
@@ -1330,20 +1341,16 @@ async function importExcel(file){
     if(r.code_total) linkMap.set(r.code_total+"\u0000"+r.code,{code_total:r.code_total,code:r.code});
    }
    if(conflicts.length) throw new Error("Code có Des/MODEL không thống nhất tại dòng: "+conflicts.map(x=>x.rowNo+" ("+x.code+")").join(", "));
-   const existing=new Set(codes.map(c=>String(c.code).toUpperCase()));
-   if([...masterMap.keys()].some(code=>!existing.has(code))&&!can("CODE","add"))throw new Error("File có Code mới nhưng tài khoản chưa có quyền Thêm.");
-   const masterRows=[...masterMap.values()].filter(r=>!existing.has(r.code)||can("CODE","edit"));
-   if(masterRows.length){
-    const {error:masterError}=await db.from("code_master").upsert(masterRows,{onConflict:"code"});
-    if(masterError) throw new Error("Không lưu được danh mục Code: "+masterError.message);
+   const linksByCode=new Map();
+   for(const item of linkMap.values()){
+    const list=linksByCode.get(item.code)||[];list.push(item.code_total);linksByCode.set(item.code,list);
    }
+   const payload=[...masterMap.values()].map(r=>({code:r.code,description:r.description,model:r.model,code_totals:linksByCode.get(r.code)||[]}));
+   const saved=await saveBomRows("import",payload);
    if(!contextOK())return;
-   if(linkMap.size){
-    const {error:linkError}=await db.from("code_total_links").upsert([...linkMap.values()],{onConflict:"code_total,code"});
-    if(linkError) throw new Error("Đã cập nhật danh mục Code nhưng lỗi liên kết Code tổng: "+linkError.message);
-   }
-   notify("Đã import "+masterMap.size+" Code và "+linkMap.size+" liên kết Code tổng.");
-   await loadAll();
+   const refreshed=await loadAll(uid,generation);
+   if(contextOK()&&refreshed)notify(`Đã import BOM: ${saved.created||0} Code mới, ${saved.updated||0} Code cập nhật, ${saved.links||0} liên kết mới.`);
+   else if(contextOK())notify("BOM đã import thành công, nhưng chưa tải lại được một số dữ liệu. Hãy bấm Làm mới, không cần import lại.",true);
    return;
   }
 
