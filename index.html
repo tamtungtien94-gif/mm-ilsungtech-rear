@@ -152,9 +152,9 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
   <div class="overview-layout">
     <div class="overview-right">
       <div class="grid" id="stats">
-        <div class="stat"><small>Tổng tồn hiện tại</small><strong id="sQty">0</strong></div>
-        <div class="stat"><small>Tổng nhập</small><strong id="sIn">0</strong></div>
-        <div class="stat"><small>Tổng xuất</small><strong id="sOut">0</strong></div>
+        <div class="stat"><small id="sQtyLabel">Tổng tồn hiện tại</small><strong id="sQty">0</strong></div>
+        <div class="stat"><small id="sInLabel">Tổng nhập</small><strong id="sIn">0</strong></div>
+        <div class="stat"><small id="sOutLabel">Tổng xuất</small><strong id="sOut">0</strong></div>
       </div>
     </div>
   </div>
@@ -1393,8 +1393,36 @@ function confirmRearReceipt(id){return processHandover(id,"REAR");}
 function confirmIqcReceipt(id){return processHandover(id,"IQC");}
 function confirmRmaReceipt(id){return processHandover(id,"RMA");}
 function rejectReceipt(id){return processHandover(id,null,true);}
+function wdStatsFromTransactions(rows){
+ let totalIn=0,totalOut=0;
+ for(const t of rows){
+  if(t.area!=="WD"||t.transfer_status==="pending")continue;
+  const movement=String(t.movement||"").trim().toLocaleLowerCase("vi");
+  const delta=signed(t);
+  if(movement==="nhập")totalIn+=delta;
+  else if(movement==="xuất")totalOut-=delta;
+ }
+ totalIn=wdRound(totalIn);totalOut=wdRound(totalOut);
+ return {total:wdRound(totalIn-totalOut),totalIn,totalOut};
+}
 function updateStats(){
  updateTxStockPreview();
+ const isWd=currentTab==="WD";
+ $("sQtyLabel").textContent=isWd?"Tổng tồn WD hiện tại":"Tổng tồn hiện tại";
+ $("sInLabel").textContent=isWd?"Tổng nhập WD":"Tổng nhập";
+ $("sOutLabel").textContent=isWd?"Tổng xuất WD":"Tổng xuất";
+ if(isWd){
+  // All WD detail rows are loaded for a user with WD view permission.
+  // Do not use global warehouse aggregates or the current search/page filter.
+  if(!warehouseReady||!can("WD","view")){
+   $("sQty").textContent="—";$("sIn").textContent="—";$("sOut").textContent="—";return;
+  }
+  const totals=wdStatsFromTransactions(transactions);
+  $("sQty").textContent=fmt(totals.total);
+  $("sIn").textContent=fmt(totals.totalIn);
+  $("sOut").textContent=fmt(totals.totalOut);
+  return;
+ }
  if(!warehouseReady||(!isAdmin&&can("STOCK","view")&&globalStockRows===null)){
   $("sQty").textContent="—";$("sIn").textContent="—";$("sOut").textContent="—";return;
  }
