@@ -650,7 +650,9 @@ function updateTxStockPreview(){
  const tab=currentTab,area=tabInfo[tab]?.area;
  const entry=tab==="IQC"?iqcSubTab==="XUAT":areaSubTab[tab]==="XUAT";
  if(!area||!entry||!form||!session?.user?.id||form.dataset.kind!=="tx"||form.dataset.owner!==session.user.id||!can(tab,"view")||!(can(tab,"out")||(editId!==null&&can(tab,"edit")))||form.querySelector('[name="area"]')?.value!==area){hide();return;}
- if(area==="WD")updateWdTxControls(form);
+ // WD uses the live stock table below the form. Keep dropdown logic but
+ // remove the redundant preview panel completely from the WD interface.
+ if(area==="WD"){updateWdTxControls(form);hide();return;}
  const val=name=>String(form.querySelector('[name="'+name+'"]')?.value??"").trim();
  const code=val("code").toUpperCase(),movement=val("movement"),selected=val("item_type"),rawQty=val("qty");
  if(!code||movement==="Nhập"){hide();return;}
@@ -658,22 +660,6 @@ function updateTxStockPreview(){
  const title=`<div class="tx-stock-title">Tồn ${esc(area)} · ${esc(code)}</div>`;
  if(!warehouseReady){show(title+'<p class="tx-stock-feedback neutral">Chưa đồng bộ tồn. Vui lòng chờ cập nhật hoặc bấm Làm mới.</p>');return;}
  if(!codes.some(c=>String(c.code||"").toUpperCase()===code)){show(title+'<p class="tx-stock-feedback neutral">Chọn đúng Code trong danh sách BOM để xem tồn.</p>');return;}
- if(area==="WD"){
-  const vendor=val("vendor"),box=val("box_number"),state=wdIssueState(code,selected,vendor,box,editId);
-  const qty=rawQty===""?NaN:Number(rawQty),available=state.available;
-  let feedback="Chọn Vendor và Box đang có tồn.",cls="neutral";
-  if(selected!=="NG")feedback="Xem Vendor, Box và tồn của Code ở bảng bên dưới. Chọn loại NG để xuất.";
-  else if(state.unresolved){feedback="Có tồn âm theo Vendor/Box. Đối chiếu lịch sử trước khi xuất.";cls="warn";}
-  else if(!state.pairs.some(r=>r.balance>0&&r.vendor&&r.box)){feedback="Không có tồn khả dụng theo Vendor/Box đầy đủ.";cls="warn";}
-  else if(vendor&&box){
-   if(available<=0){feedback="Box đã chọn không còn tồn khả dụng.";cls="warn";}
-   else if(Number.isFinite(qty)&&qty>available){feedback="Không đủ tồn Box — thiếu "+fmt(qty-available)+" EA.";cls="warn";}
-   else if(Number.isFinite(qty)&&qty>0)feedback="Dự kiến còn "+fmt(available-qty)+" EA khả dụng.";
-   else feedback="Có thể xuất tối đa "+fmt(available)+" EA từ Box này.";
-  }
-  const pairCard=vendor&&box?'<div class="tx-stock-grid"><div class="tx-stock-item selected"><b>'+esc(vendor)+" / "+esc(box)+'</b><small>Tồn thực tế</small><span class="tx-stock-qty">'+fmt(state.actual)+' EA</span><small>Khả dụng: <b>'+fmt(available)+' EA</b></small></div></div>':"";
-  show(title+pairCard+'<p class="tx-stock-feedback '+cls+'">'+esc(feedback)+'</p>');return;
- }
  const allowed=typeOptionsForArea(area),pooled=area==="IQC"||area==="RMA",validType=allowed.includes(selected);
  // REAR keeps its two main types; IQC and RMA each have a single common balance.
  const types=area==="REAR"?[...new Set(["OK","Đầu Chuyền",...(validType?[selected]:[])])]:area==="IQC"?[""]:allowed;
@@ -694,7 +680,6 @@ function updateTxStockPreview(){
   }else{feedback="Có thể xuất tối đa "+fmtEA(available)+(area==="IQC"?" từ tồn tổng IQC":" loại "+label)+".";cls="";}
  }
  if(area==="IQC"&&!validType)feedback+=" Chọn Loại trước khi lưu.";
- if(!pooled&&!validType&&area==="WD")feedback="Chọn loại NG để kiểm tra số lượng có thể xuất.";
  show(title+`<div class="tx-stock-grid">${cards}</div><p class="tx-stock-feedback ${cls}">${esc(feedback)}</p>`);
 }
 function codeMap(){return new Map(codes.map(c=>[c.code,c.description||""]))}
