@@ -585,6 +585,26 @@ function wdValidateBatch(batch,rows=transactions){
   set(r,wdRound(current+signed(r)));
  }
 }
+// Live stock filter for the transaction entry form only. Never carry it into
+// the WD stock/history subtabs or another area/account.
+function wdEntryStockCode(){
+ if(currentTab!=="WD"||areaSubTab.WD!=="XUAT"||!session?.user?.id||!can("WD","view"))return "";
+ const form=$("inlineForm");
+ if(!form||form.dataset?.kind!=="tx"||form.dataset.owner!==session.user.id||form.querySelector('[name="area"]')?.value!=="WD")return "";
+ if(!(can("WD","in")||can("WD","out")||(editId!==null&&can("WD","edit"))))return "";
+ return String(form.querySelector('[name="code"]')?.value||"").trim().toUpperCase();
+}
+function syncWdEntryStockTable(){
+ if(currentTab!=="WD"||areaSubTab.WD!=="XUAT"||!session?.user?.id||!can("WD","view"))return;
+ const table=$("dataTable");
+ if(table?.dataset&&(table.dataset.wdEntryCode||"")!==wdEntryStockCode())render();
+}
+function wdRowsForEntryCode(rows,query,masterCodes){
+ if(!query)return rows;
+ const normalize=value=>String(value??"").trim().toUpperCase();
+ const exact=masterCodes.some(r=>normalize(r.code)===query)||rows.some(r=>normalize(r.code)===query);
+ return rows.filter(r=>exact?normalize(r.code)===query:normalize(r.code).includes(query));
+}
 function availableStock(area,code,itemType,excludeId=null){
  return transactions.filter(t=>t.area===area&&String(t.code||"").toUpperCase()===String(code||"").toUpperCase()&&(area==="IQC"||area==="RMA"||t.item_type===itemType)&&t.id!==excludeId&&(t.transfer_status!=="pending"||t.movement==="Xuất")).reduce((sum,t)=>sum+signed(t),0);
 }
@@ -642,7 +662,7 @@ function updateTxStockPreview(){
   const vendor=val("vendor"),box=val("box_number"),state=wdIssueState(code,selected,vendor,box,editId);
   const qty=rawQty===""?NaN:Number(rawQty),available=state.available;
   let feedback="Chọn Vendor và Box đang có tồn.",cls="neutral";
-  if(selected!=="NG")feedback="Chọn loại NG để xuất.";
+  if(selected!=="NG")feedback="Xem Vendor, Box và tồn của Code ở bảng bên dưới. Chọn loại NG để xuất.";
   else if(state.unresolved){feedback="Có tồn âm theo Vendor/Box. Đối chiếu lịch sử trước khi xuất.";cls="warn";}
   else if(!state.pairs.some(r=>r.balance>0&&r.vendor&&r.box)){feedback="Không có tồn khả dụng theo Vendor/Box đầy đủ.";cls="warn";}
   else if(vendor&&box){
@@ -1073,6 +1093,15 @@ function render(){
  // V13: hide the redundant generic list only on handover subtabs.
  const handoverOnly=(currentTab==="IQC"&&iqcSubTab==="GIAO_DICH")||(["REAR","RMA"].includes(currentTab)&&areaSubTab[currentTab]==="GIAO_DICH");
  [$('search').closest('.toolbar'),$('dataTable').closest('.tablewrap'),$('paginationBar'),$('footHint')].forEach(el=>el.classList.toggle('hidden',handoverOnly));
+ const wdEntry=currentTab==="WD"&&areaSubTab.WD==="XUAT",wdCode=wdEntry?wdEntryStockCode():"";
+ const table=$("dataTable");
+ if(table?.dataset&&(table.dataset.wdEntryCode||"")!==wdCode){
+  // A different Code starts at page 1 with all its Vendor/Box locations.
+  // Users can still narrow by Vendor, Box or type using the controls afterwards.
+  if(wdEntry){$("search").value="";$("typeFilter").value="";currentPage=1;}
+  table.dataset.wdEntryCode=wdCode;
+ }
+ $("search").placeholder=wdCode?"Lọc thêm Vendor, Box hoặc mô tả...":"Tìm theo Code hoặc mô tả...";
  const q=$("search").value.trim().toLowerCase(),area=$("areaFilter").value,typ=$("typeFilter").value;
  renderPlanBomPanel();
  let data=[],headers=[],dailyList=null;
@@ -1137,8 +1166,10 @@ function render(){
  }else if(["REAR","IQC","FG","WD","RMA"].includes(currentTab)){
   const cols=typeDisplayOptionsForArea(tabInfo[currentTab].area);
   headers=["MODEL","Code","Tổng",...cols,...(currentTab==="WD"?["Box","Vendor"]:[]),"Des"];
-  data=areaStockSummary(currentTab).filter(r=>(!q||r.model.toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)||(currentTab==="WD"&&[r.box,r.vendor].some(v=>String(v??"").toLowerCase().includes(q))))&&(!typ||(currentTab==="WD"?n(r.byType[typ])!==0:cols.includes(typ))));
-  $("footHint").textContent=currentTab==="WD"?"Mỗi dòng là một Code / Vendor / Box. Dòng màu đỏ hoặc thiếu thông tin cần đối chiếu lịch sử. Chỉ xuất từ Vendor và Box có tồn khả dụng.":"Đang hiển thị tồn thực tế theo từng Code và loại. Chi tiết nhập/xuất xem tại tab LỊCH SỬ.";
+  const stockRows=areaStockSummary(currentTab);
+  const entryRows=wdCode?(warehouseReady?wdRowsForEntryCode(stockRows,wdCode,codes):[]):stockRows;
+  data=entryRows.filter(r=>(!q||r.model.toLowerCase().includes(q)||r.code.toLowerCase().includes(q)||r.description.toLowerCase().includes(q)||(currentTab==="WD"&&[r.box,r.vendor].some(v=>String(v??"").toLowerCase().includes(q))))&&(!typ||(currentTab==="WD"?n(r.byType[typ])!==0:cols.includes(typ))));
+  $("footHint").textContent=currentTab==="WD"?(wdCode?"Code đang nhập: "+wdCode+" · "+data.length+" dòng. ":"")+"Mỗi dòng là một Code / Vendor / Box. Dòng màu đỏ hoặc thiếu thông tin cần đối chiếu lịch sử. Chỉ xuất từ Vendor và Box có tồn khả dụng.":"Đang hiển thị tồn thực tế theo từng Code và loại. Chi tiết nhập/xuất xem tại tab LỊCH SỬ.";
  }else{
   headers=["Ngày giờ","Khu vực","Code","Code tổng","Des","Q'ty","SL xác nhận","Loại","Tình trạng",area==="REAR"?"Mục đích":"Remark","Người thực hiện","Người xác nhận","Vendor","Số Box"];
   const historyCodeMap=codeMap();
@@ -1154,7 +1185,7 @@ function render(){
  $("pageInfo").textContent=totalRows?`${startIndex+1}-${Math.min(startIndex+pageSize,totalRows)} / ${totalRows} dòng`:"0 dòng";
  $("pageNumbers").textContent=`Trang ${currentPage} / ${totalPages}`;
  $("prevPage").disabled=currentPage<=1;$("nextPage").disabled=currentPage>=totalPages;
- if(!data.length){$("tbody").innerHTML=`<tr><td class="empty" colspan="${headers.length+(["STOCK","PLAN","KHOACH","HISTORY","REAR","IQC","FG","WD","RMA","CODE"].includes(currentTab)?0:1)}">${currentTab==="STOCK"&&!warehouseReady?"Chưa tải được dữ liệu tồn. Bấm Làm mới để tải lại.":"Không có dữ liệu"}</td></tr>`;renderHandoverPanel();updateStats();return}
+ if(!data.length){$("tbody").innerHTML=`<tr><td class="empty" colspan="${headers.length+(["STOCK","PLAN","KHOACH","HISTORY","REAR","IQC","FG","WD","RMA","CODE"].includes(currentTab)?0:1)}">${wdCode?(!warehouseReady?"Chưa đồng bộ tồn WD. Bấm Làm mới để tải lại.":q||typ?"Không có dòng WD phù hợp với bộ lọc.":"Không có tồn WD theo Code "+esc(wdCode)+"."):currentTab==="STOCK"&&!warehouseReady?"Chưa tải được dữ liệu tồn. Bấm Làm mới để tải lại.":"Không có dữ liệu"}</td></tr>`;renderHandoverPanel();updateStats();return}
  const cm=codeMap();
  $("tbody").innerHTML=visibleData.map((r,rowIndex)=>{
   if(currentTab==="IQC"&&iqcSubTab==="GIAO_DICH"){
@@ -1522,6 +1553,7 @@ function openTx(row=null,restoreDraft=true){
  bindAutocomplete($("inlineFields"));
  if(!row&&restoreDraft)applyTxDraft(area);
  $("inlineForm").dataset.kind="tx";$("inlineForm").dataset.owner=session?.user?.id||"";$("entryPanel").classList.remove("hidden");
+ if(area==="WD")syncWdEntryStockTable();
  updateTxStockPreview();
 }
 function resetTxFormAfterSave(area,savedDate){
@@ -1539,6 +1571,7 @@ function resetTxFormAfterSave(area,savedDate){
   }else el.value="";
  });
  form.querySelectorAll(".suggestions").forEach(el=>{el.innerHTML="";el.classList.remove("show");});
+ if(area==="WD")syncWdEntryStockTable();
  updateTxStockPreview();
 }
 function closeModal(){$("modal").classList.remove("open");$("bomSaveMsg").textContent="";editId=null}
@@ -2844,6 +2877,10 @@ $("inlineForm").addEventListener("input",updateTxStockPreview);
 $("inlineForm").addEventListener("input",saveTxDraft);
 $("inlineForm").addEventListener("change",updateTxStockPreview);
 $("inlineForm").addEventListener("change",saveTxDraft);
+// Code autocomplete dispatches both input and change. Sync only if the normalized
+// Code changed, so typing quantity/vendor/box does not repaint the stock list.
+$("inlineForm").addEventListener("input",e=>{if(e.target?.name==="code")syncWdEntryStockTable();});
+$("inlineForm").addEventListener("change",e=>{if(e.target?.name==="code")syncWdEntryStockTable();});
 $("inlineForm").addEventListener("focusout",saveTxDraft);
 window.addEventListener("pagehide",saveTxDraft);
 window.addEventListener("beforeunload",saveTxDraft);
