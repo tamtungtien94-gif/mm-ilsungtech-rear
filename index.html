@@ -367,14 +367,15 @@ function warehouseContext(uid,generation){return !!uid&&session?.user?.id===uid&
 function rebuildTransferIndex(){
  transferPeerByRef=new Map();
  for(const t of transactions){if(!t.transfer_ref)continue;const a=transferPeerByRef.get(t.transfer_ref)||[];a.push(t);transferPeerByRef.set(t.transfer_ref,a);}
- // Only attach a terminal archived peer to its live IQC counterpart.
+ // Only attach an authorized, non-pending archived peer to its live IQC counterpart.
+ // Legacy mismatches remain visible as review-only via inspectTransferPair().
  // No standalone archive row is ever added to transactions or any REAR table.
  if(isAdmin||can("IQC","view")||can("HISTORY","view")){
   for(const peer of archivedRearPeers){
    if(peer.area!=="REAR"||!peer.transfer_ref)continue;
    const rows=transferPeerByRef.get(peer.transfer_ref);
    if(!rows||rows.length!==1||rows[0].area!=="IQC")continue;
-   if(["confirmed","legacy","rejected"].includes(inspectTransferPair([rows[0],peer]).status))rows.push(peer);
+   if(peer.transfer_status!=="pending"&&rows[0].transfer_status!=="pending")rows.push(peer);
   }
  }
 }
@@ -408,17 +409,17 @@ async function fetchWarehouseData(){
   anyView(DETAIL_TABS)?fetchRpcRows("mm_v21_read_transactions",{p_transfer_ref:null},TX_ORDER):Promise.resolve([]),
   can("STOCK","view")?fetchRpcRows("mm_v21_read_stock",{},STOCK_ORDER):Promise.resolve(null)
  ]);
- // Fetch archive context only for authorized users with a terminal IQC row
- // missing its live peer. Before SQL V50 is installed, the optional RPC can fail.
+ // Fetch archive context only for authorized users with a non-pending IQC row
+ // missing its live peer. Before SQL V51 is installed, the optional RPC can fail.
  let archive=[],archiveLookupKey="";
  if(isAdmin||can("IQC","view")||can("HISTORY","view")){
   const counts=new Map();
   for(const t of detail)if(t.transfer_ref)counts.set(t.transfer_ref,(counts.get(t.transfer_ref)||0)+1);
-  const missing=[...new Set(detail.filter(t=>t.area==="IQC"&&t.transfer_ref&&counts.get(t.transfer_ref)===1&&["confirmed","rejected"].includes(t.transfer_status)).map(t=>String(t.transfer_ref)))].sort();
+  const missing=[...new Set(detail.filter(t=>t.area==="IQC"&&t.transfer_ref&&counts.get(t.transfer_ref)===1&&t.transfer_status!=="pending").map(t=>String(t.transfer_ref)))].sort();
   if(missing.length){
    const key=JSON.stringify(missing);
    if(key===archivedPeerLookupKey){archive=archivedRearPeers;archiveLookupKey=key;}
-   else try{archive=await fetchRpcRows("mm_v50_read_archived_rear_peers",{},TX_ORDER);archiveLookupKey=key;}
+   else try{archive=await fetchRpcRows("mm_v51_read_archived_rear_peers",{},TX_ORDER);archiveLookupKey=key;}
    catch(e){console.warn("Chưa tải lịch sử REAR lưu trữ:",e.message);archive=archivedRearPeers;}
   }
  }
