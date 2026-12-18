@@ -340,6 +340,9 @@ let editingPlan=null,planLayout="auto";
 let currentPage=1,pageSize=50,iqcSubTab="XUAT",areaSubTab={REAR:"XUAT",RMA:"XUAT",FG:"XUAT",WD:"XUAT"};
 let transferPeerByRef=new Map(), employeeNameMap=new Map(), actorDisplayName="";
 let txRevision=0;
+// Only successful inserts are staged here, for immediate per-area KPI display.
+// They never enter the real transaction list (no temporary IDs or duplicate history).
+let committedKpiAdds=[];
 let globalStockRows=null,warehouseReady=false,appDataRequest=0;
 let warehouseJob=null,warehouseSequence=0,lastWarehouseSync=0,warehouseFailures=0,warehouseRetryAfter=0,visibleRefreshJob=null;
 const WAREHOUSE_POLL_MS=3000;
@@ -354,7 +357,7 @@ function updateWarehouseSyncLabel(){
  el.textContent=warehouseFailures?"Chưa đồng bộ · lần cuối "+stamp:(lastWarehouseSync?"Cập nhật "+stamp:"Đang tải giao dịch...");
 }
 function resetWarehouseSync(){
- warehouseJob=null;visibleRefreshJob=null;lastWarehouseSync=0;warehouseFailures=0;warehouseRetryAfter=0;
+ warehouseJob=null;visibleRefreshJob=null;lastWarehouseSync=0;warehouseFailures=0;warehouseRetryAfter=0;committedKpiAdds=[];
  updateWarehouseSyncLabel();
 }
 function warehouseContext(uid,generation){return !!uid&&session?.user?.id===uid&&appGeneration===generation;}
@@ -400,7 +403,7 @@ async function fetchMaterialCodes(){
  return fetchRpcRows("mm_v21_read_material_codes",{},[{column:"code"}]);
 }
 function applyWarehouseData(result){
- transactions=normalizeRmaTransactions(result.detail).sort(compareTransactionTime);globalStockRows=result.stock;warehouseReady=true;
+ transactions=normalizeRmaTransactions(result.detail).sort(compareTransactionTime);globalStockRows=result.stock;warehouseReady=true;committedKpiAdds=[];
  rebuildTransferIndex();
 }
 async function reloadTransactions({fresh=false}={}){
@@ -420,7 +423,7 @@ async function reloadTransactions({fresh=false}={}){
     const freshData=await fetchWarehouseData();
     if(!warehouseContext(uid,generation)||job.revision!==txRevision||warehouseJob!==job)return false;
     const next=normalizeRmaTransactions(freshData.detail).sort(compareTransactionTime);
-    const changed=!warehouseReady||JSON.stringify(next)!==JSON.stringify(transactions)||JSON.stringify(freshData.stock)!==JSON.stringify(globalStockRows);
+    const changed=!warehouseReady||committedKpiAdds.length>0||JSON.stringify(next)!==JSON.stringify(transactions)||JSON.stringify(freshData.stock)!==JSON.stringify(globalStockRows);
     lastWarehouseSync=Date.now();warehouseFailures=0;warehouseRetryAfter=0;
     if(changed){
      applyWarehouseData({detail:next,stock:freshData.stock});
@@ -460,14 +463,21 @@ function refreshAggregateAfterWrite(){
   if(!ok&&warehouseContext(uid,generation)){updateWarehouseSyncLabel();}
  });
 }
-function mergeTransactionRows(rows){
+// Called only after a successful DB write. Revision invalidates any pre-write fetch.
+function stageCommittedKpiInserts(rows){
+ txRevision++;
+ // Pending transfers do not affect actual stock. Keep them out of KPI totals.
+ if(warehouseReady)for(const row of rows)if(row.transfer_status!=="pending")committedKpiAdds.push(row);
+ if(WAREHOUSE_TABS.includes(currentTab))updateStats();
+}
+function mergeTransactionRows(rows,refreshAggregate=true){
  txRevision++;
  const incoming=Array.isArray(rows)?rows:[];
  const ids=new Set(incoming.map(x=>String(x.id)));
  const refs=new Set(incoming.map(x=>String(x.transfer_ref||"")).filter(Boolean));
  transactions=normalizeRmaTransactions(transactions.filter(x=>!ids.has(String(x.id))&&!(x.transfer_ref&&refs.has(String(x.transfer_ref)))).concat(incoming));
  transactions.sort(compareTransactionTime);
- rebuildTransferIndex();if(WAREHOUSE_TABS.includes(currentTab))render();refreshAggregateAfterWrite();
+ rebuildTransferIndex();if(WAREHOUSE_TABS.includes(currentTab))render();if(refreshAggregate)refreshAggregateAfterWrite();
 }
 function transferDestination(row){
  if(row.movement!=="Xuất")return "";
@@ -897,7 +907,7 @@ async function loadAll(expectedUid=session?.user?.id,expectedGeneration=appGener
  render();
  if(currentTab==="KHOACH")await refreshPlanBomStatus();
  if(!stillCurrent())return false;
- if(!isAdmin&&can("STOCK","view")&&globalStockRows===null){
+ if(!tabInfo[currentTab]?.area&&!isAdmin&&can("STOCK","view")&&globalStockRows===null){
   $("sQty").textContent="—";$("sIn").textContent="—";$("sOut").textContent="—";
  }
  if(errors.length){
@@ -941,7 +951,7 @@ document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.datas
  $("templateBtn").classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY");
  $("excelFile").disabled=tab==="STOCK"||tab==="HISTORY";
  $("actions").querySelector('label[for="excelFile"]').classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY");
- $("stats").classList.toggle("hidden",tab==="CODE"||tab==="KHOACH"||tab==="IQC");
+ $("stats").classList.toggle("hidden",tab==="CODE"||tab==="KHOACH");
  render();updatePermissionControls();updateWarehouseSyncLabel();
  if(tab==="KHOACH"&&planRowsReady)void refreshPlanBomStatus();
  if(["RMA","IQC"].includes(tab))void refreshSharedVendorNames();
@@ -1518,10 +1528,12 @@ function confirmRearReceipt(id){return processHandover(id,"REAR");}
 function confirmIqcReceipt(id,vendor){return processHandover(id,"IQC",false,vendor);}
 function confirmRmaReceipt(id,vendor){return processHandover(id,"RMA",false,vendor);}
 function rejectReceipt(id){return processHandover(id,null,true);}
-function wdStatsFromTransactions(rows){
+function areaStatsFromTransactions(rows,area){
  let totalIn=0,totalOut=0;
+ const key=v=>String(v??"").trim().toUpperCase()==="FG"?"THÀNH PHẨM":String(v??"").trim().toUpperCase();
+ const wanted=key(area);
  for(const t of rows){
-  if(t.area!=="WD"||t.transfer_status==="pending")continue;
+  if(key(t.area)!==wanted||t.transfer_status==="pending")continue;
   const movement=String(t.movement||"").trim().toLocaleLowerCase("vi");
   const delta=signed(t);
   if(movement==="nhập")totalIn+=delta;
@@ -1530,19 +1542,21 @@ function wdStatsFromTransactions(rows){
  totalIn=wdRound(totalIn);totalOut=wdRound(totalOut);
  return {total:wdRound(totalIn-totalOut),totalIn,totalOut};
 }
+function wdStatsFromTransactions(rows){return areaStatsFromTransactions(rows,"WD");}
 function updateStats(){
  updateTxStockPreview();
- const isWd=currentTab==="WD";
- $("sQtyLabel").textContent=isWd?"Tổng tồn WD hiện tại":"Tổng tồn hiện tại";
- $("sInLabel").textContent=isWd?"Tổng nhập WD":"Tổng nhập";
- $("sOutLabel").textContent=isWd?"Tổng xuất WD":"Tổng xuất";
- if(isWd){
-  // All WD detail rows are loaded for a user with WD view permission.
-  // Do not use global warehouse aggregates or the current search/page filter.
-  if(!warehouseReady||!can("WD","view")){
+ const area=tabInfo[currentTab]?.area;
+ const areaLabel=currentTab==="FG"?"TP":currentTab;
+ $("sQtyLabel").textContent=area?"Tổng tồn "+areaLabel+" hiện tại":"Tổng tồn hiện tại";
+ $("sInLabel").textContent=area?"Tổng nhập "+areaLabel:"Tổng nhập";
+ $("sOutLabel").textContent=area?"Tổng xuất "+areaLabel:"Tổng xuất";
+ if(area){
+  // Current warehouse only: never pool other areas or use global aggregates.
+  // Full warehouse history, independent of search, date/page or movement filters.
+  if(!warehouseReady||!can(currentTab,"view")){
    $("sQty").textContent="—";$("sIn").textContent="—";$("sOut").textContent="—";return;
   }
-  const totals=wdStatsFromTransactions(transactions);
+  const totals=areaStatsFromTransactions(transactions.concat(committedKpiAdds),area);
   $("sQty").textContent=fmt(totals.total);
   $("sIn").textContent=fmt(totals.totalIn);
   $("sOut").textContent=fmt(totals.totalOut);
@@ -1690,15 +1704,20 @@ async function deleteTx(id){
  if(!row||!can(currentTab,"delete")||row.area!==tabInfo[currentTab]?.area){notify("Bạn không có quyền xóa giao dịch.",true);return;}
  if(row.transfer_ref){notify("Không xóa riêng một phía của phiếu giao nhận đã liên kết.",true);return;}
  if(!confirm("Xóa giao dịch này? Tồn sẽ được tính lại."))return;
+ const uid=session?.user?.id,generation=appGeneration;
  if(["WD","RMA"].includes(row.area)){
-  const uid=session?.user?.id,generation=appGeneration;
   try{await (row.area==="WD"?wdEnsureGuard():rmaEnsureGuard());}catch(error){notify(error.message,true);return;}
   if(uid!==session?.user?.id||generation!==appGeneration||currentTab!==row.area||!can(row.area,"delete"))return;
  }
  const {data,error}=await db.from("stock_transactions").delete().eq("id",id).select("id");
+ if(!warehouseContext(uid,generation))return;
  if(error)notify(error.message,true);
  else if(data?.length!==1)notify("Chưa xác minh được giao dịch đã xóa. Kiểm tra quyền RLS và tải lại.",true);
- else{txRevision++;const ok=await refreshAfterCommittedWrite();notify(ok?"Đã xóa giao dịch.":"Đã xóa giao dịch; đang chờ đồng bộ lại. Không xóa lần nữa.",!ok);}
+ else{
+  txRevision++;transactions=transactions.filter(t=>String(t.id)!==String(id));rebuildTransferIndex();
+  if(WAREHOUSE_TABS.includes(currentTab))render();
+  const ok=await refreshAfterCommittedWrite();if(warehouseContext(uid,generation))notify(ok?"Đã xóa giao dịch.":"Đã xóa giao dịch; đang chờ đồng bộ lại. Không xóa lần nữa.",!ok);
+ }
 }
 $("dataForm").onsubmit=saveForm;
 $("inlineForm").onsubmit=saveForm;
@@ -1728,7 +1747,7 @@ async function saveForm(e){
  finally{savingForm=false;buttons.forEach(b=>b.disabled=false);}
 }
 async function saveFormCore(e){
- e.preventDefault();let savedTransferRef=null,savedTransferRows=null;if(e.target.dataset.kind==="code"){if(editId?!can("CODE","edit"):!can("CODE","add")){notify("Bạn không có quyền lưu Code.",true);return;}}else{const action=editId?"edit":(new FormData(e.target).get("movement")==="Nhập"?"in":"out");if(!can(currentTab,action)){notify("Bạn không có quyền thực hiện thao tác này.",true);return;}}const f=new FormData(e.target),v=Object.fromEntries(f.entries());let result;
+ e.preventDefault();let savedTransferRef=null,savedTransferRows=null,insertedRows=null;if(e.target.dataset.kind==="code"){if(editId?!can("CODE","edit"):!can("CODE","add")){notify("Bạn không có quyền lưu Code.",true);return;}}else{const action=editId?"edit":(new FormData(e.target).get("movement")==="Nhập"?"in":"out");if(!can(currentTab,action)){notify("Bạn không có quyền thực hiện thao tác này.",true);return;}}const f=new FormData(e.target),v=Object.fromEntries(f.entries());let result;
  const uid=session?.user?.id,generation=appGeneration,tab=currentTab,editing=editId;
  const contextOK=()=>uid===session?.user?.id&&generation===appGeneration&&tab===currentTab;
  if(e.target.dataset.kind==="code"){
@@ -1779,12 +1798,18 @@ async function saveFormCore(e){
    v.created_by=uid;v.created_by_name=actorDisplayName;
    const rows=makeTransferPair(v);
    if(rows.length===2){savedTransferRef=rows[0].transfer_ref;try{savedTransferRows=await insertTransferPair(rows);result={error:null};}catch(err){result={error:err};}}
-   else result=await db.from("stock_transactions").insert(v);
+   else {result=await db.from("stock_transactions").insert(v);if(!result.error)insertedRows=[v];}
   }
  }
- if(!contextOK())return;
- if(result.error){notify(result.error.message,true);return}
- txRevision++;let synced=true;
+ // A commit may finish after the user switches tabs. Invalidate the old
+ // snapshot for the same session; never apply anything to a different account.
+ if(!warehouseContext(uid,generation))return;
+ if(result.error){if(contextOK())notify(result.error.message,true);return}
+ if(insertedRows)stageCommittedKpiInserts(insertedRows);
+ else if(result?.data?.length)mergeTransactionRows(result.data,false);
+ else txRevision++;
+ if(!contextOK()){void refreshAfterCommittedWrite();return;}
+ let synced=true;
  if(e.target.id==="dataForm"){
   closeModal();synced=await refreshAfterCommittedWrite();
  }else{
@@ -1799,9 +1824,8 @@ async function saveFormCore(e){
   updatePermissionControls();
   if(savedTransferRef){
    if(!savedTransferRows?.length)synced=await reloadTransferRef(savedTransferRef);
-  }else if(result?.data?.length){
-   mergeTransactionRows(result.data);
   }else{
+   // The KPI was refreshed above; fetch the definitive rows for history/stock.
    synced=await refreshAfterCommittedWrite();
   }
   if(!contextOK())return;
@@ -2380,8 +2404,9 @@ async function importExcel(file){
   const writeRows=batch.flatMap(row=>makeTransferPair(row));
   const {error}=await db.from("stock_transactions").insert(writeRows);
   if(error) throw new Error("Supabase không lưu được giao dịch: "+error.message);
-  if(!contextOK())return;
-  txRevision++;const synced=await refreshAfterCommittedWrite();
+  if(!warehouseContext(uid,generation))return;
+  stageCommittedKpiInserts(writeRows);
+  const synced=await refreshAfterCommittedWrite();
   if(contextOK())notify("Đã import thành công "+batch.length+" giao dịch "+area+"."+(synced?"":" Chưa đồng bộ lại được; không import lần nữa."),!synced);
  }catch(error){
   if(contextOK())notify(error?.message||String(error),true);
