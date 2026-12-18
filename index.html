@@ -343,6 +343,8 @@ let txRevision=0;
 // Only successful inserts are staged here, for immediate per-area KPI display.
 // They never enter the real transaction list (no temporary IDs or duplicate history).
 let committedKpiAdds=[];
+// Archived REAR peers are read-only context, never warehouse transaction rows.
+let archivedRearPeers=[],archivedPeerLookupKey="";
 let globalStockRows=null,warehouseReady=false,appDataRequest=0;
 let warehouseJob=null,warehouseSequence=0,lastWarehouseSync=0,warehouseFailures=0,warehouseRetryAfter=0,visibleRefreshJob=null;
 const WAREHOUSE_POLL_MS=3000;
@@ -357,7 +359,7 @@ function updateWarehouseSyncLabel(){
  el.textContent=warehouseFailures?"Chưa đồng bộ · lần cuối "+stamp:(lastWarehouseSync?"Cập nhật "+stamp:"Đang tải giao dịch...");
 }
 function resetWarehouseSync(){
- warehouseJob=null;visibleRefreshJob=null;lastWarehouseSync=0;warehouseFailures=0;warehouseRetryAfter=0;committedKpiAdds=[];
+ warehouseJob=null;visibleRefreshJob=null;lastWarehouseSync=0;warehouseFailures=0;warehouseRetryAfter=0;committedKpiAdds=[];archivedRearPeers=[];archivedPeerLookupKey="";
  updateWarehouseSyncLabel();
 }
 function warehouseContext(uid,generation){return !!uid&&session?.user?.id===uid&&appGeneration===generation;}
@@ -365,6 +367,16 @@ function warehouseContext(uid,generation){return !!uid&&session?.user?.id===uid&
 function rebuildTransferIndex(){
  transferPeerByRef=new Map();
  for(const t of transactions){if(!t.transfer_ref)continue;const a=transferPeerByRef.get(t.transfer_ref)||[];a.push(t);transferPeerByRef.set(t.transfer_ref,a);}
+ // Only attach a terminal archived peer to its live IQC counterpart.
+ // No standalone archive row is ever added to transactions or any REAR table.
+ if(isAdmin||can("IQC","view")||can("HISTORY","view")){
+  for(const peer of archivedRearPeers){
+   if(peer.area!=="REAR"||!peer.transfer_ref)continue;
+   const rows=transferPeerByRef.get(peer.transfer_ref);
+   if(!rows||rows.length!==1||rows[0].area!=="IQC")continue;
+   if(["confirmed","legacy","rejected"].includes(inspectTransferPair([rows[0],peer]).status))rows.push(peer);
+  }
+ }
 }
 const DETAIL_TABS=["HISTORY","REAR","IQC","FG","WD","RMA"];
 const TX_ORDER=[{column:"trans_date",ascending:false},{column:"created_at",ascending:false},{column:"id",ascending:true}];
@@ -390,12 +402,27 @@ async function fetchRpcRows(name,args,orders){
  return rows;
 }
 async function fetchWarehouseData(){
- if(isAdmin)return {detail:await fetchAllRows("stock_transactions","*",TX_ORDER.slice(0,2)),stock:null};
- const [detail,stock]=await Promise.all([
+ let detail,stock=null;
+ if(isAdmin)detail=await fetchAllRows("stock_transactions","*",TX_ORDER.slice(0,2));
+ else [detail,stock]=await Promise.all([
   anyView(DETAIL_TABS)?fetchRpcRows("mm_v21_read_transactions",{p_transfer_ref:null},TX_ORDER):Promise.resolve([]),
   can("STOCK","view")?fetchRpcRows("mm_v21_read_stock",{},STOCK_ORDER):Promise.resolve(null)
  ]);
- return {detail,stock};
+ // Fetch archive context only for authorized users with a terminal IQC row
+ // missing its live peer. Before SQL V50 is installed, the optional RPC can fail.
+ let archive=[],archiveLookupKey="";
+ if(isAdmin||can("IQC","view")||can("HISTORY","view")){
+  const counts=new Map();
+  for(const t of detail)if(t.transfer_ref)counts.set(t.transfer_ref,(counts.get(t.transfer_ref)||0)+1);
+  const missing=[...new Set(detail.filter(t=>t.area==="IQC"&&t.transfer_ref&&counts.get(t.transfer_ref)===1&&["confirmed","rejected"].includes(t.transfer_status)).map(t=>String(t.transfer_ref)))].sort();
+  if(missing.length){
+   const key=JSON.stringify(missing);
+   if(key===archivedPeerLookupKey){archive=archivedRearPeers;archiveLookupKey=key;}
+   else try{archive=await fetchRpcRows("mm_v50_read_archived_rear_peers",{},TX_ORDER);archiveLookupKey=key;}
+   catch(e){console.warn("Chưa tải lịch sử REAR lưu trữ:",e.message);archive=archivedRearPeers;}
+  }
+ }
+ return {detail,stock,archive,archiveLookupKey};
 }
 async function fetchMaterialCodes(){
  if(isAdmin)return fetchAllRows("code_master","code_total,code,description,model,created_at,updated_at",[{column:"code"}]);
@@ -403,7 +430,7 @@ async function fetchMaterialCodes(){
  return fetchRpcRows("mm_v21_read_material_codes",{},[{column:"code"}]);
 }
 function applyWarehouseData(result){
- transactions=normalizeRmaTransactions(result.detail).sort(compareTransactionTime);globalStockRows=result.stock;warehouseReady=true;committedKpiAdds=[];
+ transactions=normalizeRmaTransactions(result.detail).sort(compareTransactionTime);globalStockRows=result.stock;archivedRearPeers=result.archive||[];archivedPeerLookupKey=result.archiveLookupKey||"";warehouseReady=true;committedKpiAdds=[];
  rebuildTransferIndex();
 }
 async function reloadTransactions({fresh=false}={}){
@@ -423,10 +450,10 @@ async function reloadTransactions({fresh=false}={}){
     const freshData=await fetchWarehouseData();
     if(!warehouseContext(uid,generation)||job.revision!==txRevision||warehouseJob!==job)return false;
     const next=normalizeRmaTransactions(freshData.detail).sort(compareTransactionTime);
-    const changed=!warehouseReady||committedKpiAdds.length>0||JSON.stringify(next)!==JSON.stringify(transactions)||JSON.stringify(freshData.stock)!==JSON.stringify(globalStockRows);
+    const changed=!warehouseReady||committedKpiAdds.length>0||JSON.stringify(next)!==JSON.stringify(transactions)||JSON.stringify(freshData.stock)!==JSON.stringify(globalStockRows)||JSON.stringify(freshData.archive||[])!==JSON.stringify(archivedRearPeers)||(freshData.archiveLookupKey||"")!==archivedPeerLookupKey;
     lastWarehouseSync=Date.now();warehouseFailures=0;warehouseRetryAfter=0;
     if(changed){
-     applyWarehouseData({detail:next,stock:freshData.stock});
+     applyWarehouseData({detail:next,stock:freshData.stock,archive:freshData.archive||[],archiveLookupKey:freshData.archiveLookupKey||""});
      // Never re-render the editable PLAN allocation table from a warehouse refresh.
      if(WAREHOUSE_TABS.includes(currentTab)&&!appLoadPromise)render();
     }
