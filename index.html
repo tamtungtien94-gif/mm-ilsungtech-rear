@@ -197,10 +197,12 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       </div>
       <div id="kittingManualControls" class="hidden" style="align-items:end;gap:10px;flex-wrap:wrap;margin-top:10px" >
         <label for="kittingSyncDate" style="display:inline-grid;gap:4px;margin-right:8px">Ngày kế hoạch<input type="date" id="kittingSyncDate" aria-label="Ngày kế hoạch cần cập nhật"></label>
-        <button type="button" class="primary" id="kittingSyncBtn">Cập nhật kế hoạch</button>
+        <button type="button" class="primary" id="kittingExcelBtn">Cập nhật từ Excel</button>
+        <input type="file" id="kittingExcelFile" accept=".xlsx,.xls" class="hidden" aria-label="File Excel kế hoạch ILSungTech">
+        <button type="button" class="secondary" id="kittingSyncBtn">Robot Windows (tùy chọn)</button>
         <a id="kittingOpenRobot" class="hidden" style="font-size:13px" href="#">Mở Robot nếu chưa chạy</a>
       </div>
-      <p id="kittingSyncStatus" class="hint" role="status" style="margin:8px 0 0">Chỉ ADM cập nhật từ nguồn. Cài Robot Windows một lần; không tự đồng bộ theo lịch.</p>
+      <p id="kittingSyncStatus" class="hint" role="status" style="margin:8px 0 0">Chọn ngày, tải Excel từ ILSungTech rồi bấm Cập nhật từ Excel. Chỉ ADM được cập nhật. Không cần cài Robot.</p>
       <p class="hint" id="planDbRefreshStatus" role="status" style="margin:4px 0 0"></p>
       <div id="kittingRobotPanel" class="hidden" style="margin-top:12px;padding:10px;border:1px solid #cbd5e1;border-radius:8px">
         <strong>Nhận file kế hoạch từ Robot</strong>
@@ -2855,7 +2857,7 @@ function updatePermissionControls(){
  const tab=currentTab,areaTab=["REAR","IQC","FG","WD","RMA"].includes(tab);
  $("resetPlanBtn").classList.toggle("hidden",!(tab==="KHOACH"&&isAdmin));
  $("planSourceTools").classList.toggle("hidden",!(tab==="KHOACH"&&can("KHOACH","view")));
- $("kittingManualControls").classList.toggle("hidden",!(tab==="KHOACH"&&isAdmin&&!robotRequestId()));
+ $("kittingManualControls").classList.toggle("hidden",!(tab==="KHOACH"&&kittingContext()&&!robotRequestId()));
  $("kittingRobotPanel").classList.toggle("hidden",!(tab==="KHOACH"&&isAdmin&&!!robotRequestId()));
  $("planLayoutFilter").classList.toggle("hidden",tab!=="KHOACH");
  if(tab!=="KHOACH"||!can("KHOACH","add"))closePlanEdit(true);
@@ -3052,7 +3054,12 @@ async function refreshVisibleTransactions(immediate=false){
 }
 // Refresh the saved KẾ HOẠCH data only. This does not claim to fetch the source website.
 // Manual source sync. No source access token is passed to the launcher.
-let kittingTask=null,kittingRobotRequest=null,kittingResult=null;
+let kittingTask=null,kittingRobotRequest=null,kittingResult=null,kittingFileSelection=null,kittingFileJob=null;
+const KITTING_HELP="Chọn ngày, tải Excel từ ILSungTech rồi bấm Cập nhật từ Excel. Chỉ ADM được cập nhật. Không cần cài Robot.";
+function updateKittingActionState(){
+ const busy=!!(kittingTask||kittingFileJob);
+ for(const id of ["kittingExcelBtn","kittingSyncBtn","kittingSyncDate"])$(id).disabled=busy;
+}
 const KITTING_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function robotRequestId(){const v=new URLSearchParams(location.search).get("kitting_request")||"";return KITTING_UUID.test(v)?v:"";}
 function syncDateValid(d){return /^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(Date.parse(d+"T00:00:00Z"))&&new Date(d+"T00:00:00Z").toISOString().startsWith(d);}
@@ -3063,11 +3070,12 @@ function robotState(state,message,date=""){
 }
 function resetKittingUi(){
  if(kittingTask?.timer)clearTimeout(kittingTask.timer);
- kittingTask=null;kittingRobotRequest=null;kittingResult=null;
- $("kittingSyncBtn").disabled=false;$("kittingOpenRobot").classList.add("hidden");
+ if(kittingFileJob)savingForm=false;
+ kittingTask=null;kittingRobotRequest=null;kittingResult=null;kittingFileSelection=null;kittingFileJob=null;
+ $("kittingExcelFile").value="";updateKittingActionState();$("kittingOpenRobot").classList.add("hidden");
  $("kittingOpenRobot").removeAttribute("href");$("kittingSyncDate").value=today();
  $("kittingRobotFile").value="";robotState("waiting","Đang kiểm tra yêu cầu...");
- kittingStatus("Chỉ ADM cập nhật từ nguồn. Cài Robot Windows một lần; không tự đồng bộ theo lịch.");
+ kittingStatus(KITTING_HELP);
  $("planDbRefreshStatus").textContent="";
 }
 function kittingContext(){return !!session?.user?.id&&isAdmin&&can("KHOACH","add")&&can("KHOACH","view");}
@@ -3080,16 +3088,21 @@ async function readKittingRequest(id){
 async function finishKittingDisplay(){
  const result=kittingResult;
  if(!result||currentTab!=="KHOACH"||document.hidden||appLoadPromise||savingForm||editingPlan||!kittingContext())return;
+ // Wait out an older refresh, which may have read stale rows before the commit.
+ const oldRefresh=planDbRefreshJob;
+ if(oldRefresh)await oldRefresh.promise;
+ if(kittingResult!==result||currentTab!=="KHOACH"||document.hidden||appLoadPromise||savingForm||editingPlan||!kittingContext())return;
  planLayout="legacy";selectedPlanDate=result.plan_date;currentPage=1;
  if(await refreshPlanFromDatabase(true)){
-  if(kittingResult===result)kittingResult=null;
+  if(kittingResult!==result)return;
+  kittingResult=null;
   $("kittingSyncDate").value=result.plan_date;
   notify("Đã cập nhật kế hoạch "+result.plan_date+": "+fmt(result.total)+" PO / "+fmt(result.qty)+" EA. Kiểm tra BOM bên dưới.");
  }
 }
 function finishKittingTask(task,message,result=null){
  if(kittingTask!==task)return;clearTimeout(task.timer);kittingTask=null;
- $("kittingSyncBtn").disabled=false;$("kittingOpenRobot").classList.add("hidden");$("kittingOpenRobot").removeAttribute("href");kittingStatus(message);
+ updateKittingActionState();$("kittingOpenRobot").classList.add("hidden");$("kittingOpenRobot").removeAttribute("href");kittingStatus(message);
  if(result){kittingResult=result;void finishKittingDisplay();}
 }
 async function pollKittingTask(task){
@@ -3108,11 +3121,11 @@ async function pollKittingTask(task){
  task.timer=setTimeout(()=>void pollKittingTask(task),2500);
 }
 async function startKittingSync(){
- if(currentTab!=="KHOACH"||!kittingContext()||savingForm||editingPlan||kittingTask||robotRequestId())return;
+ if(currentTab!=="KHOACH"||!kittingContext()||savingForm||editingPlan||kittingTask||kittingFileJob||robotRequestId())return;
  const date=$("kittingSyncDate").value;
  if(!syncDateValid(date)){kittingStatus("Hãy chọn ngày kế hoạch hợp lệ.");return;}
  const uid=session.user.id,generation=appGeneration,task={uid,generation,date,id:null,deadline:Date.now()+21*60000,timer:null};
- kittingTask=task;$("kittingSyncBtn").disabled=true;kittingStatus("Đang tạo yêu cầu ngày "+date+"...");
+ kittingFileSelection=null;kittingTask=task;updateKittingActionState();kittingStatus("Đang tạo yêu cầu ngày "+date+"...");
  try{
   const {data,error}=await db.rpc("mm_kitting_request",{p_date:date});
   if(error)throw new Error(error.message);
@@ -3176,6 +3189,67 @@ async function importKittingRobotFile(file){
   if(valid()&&committed)void finishKittingDisplay();
  }
 }
+// Direct Excel upload: validate the complete single-day source before making any write request.
+function chooseKittingExcel(){
+ if(currentTab!=="KHOACH"||!kittingContext()||savingForm||editingPlan||kittingTask||kittingFileJob||robotRequestId())return;
+ const date=$("kittingSyncDate").value;
+ if(!syncDateValid(date)){kittingStatus("Hãy chọn ngày kế hoạch hợp lệ.");return;}
+ kittingFileSelection={date,uid:session.user.id,generation:appGeneration};
+ const input=$("kittingExcelFile");input.value="";input.click();
+}
+async function importKittingExcel(file,selection){
+ if(!file||!selection||kittingFileJob||kittingTask||savingForm||editingPlan||robotRequestId())return;
+ const {uid,generation,date}=selection;
+ const sameSession=()=>session?.user?.id===uid&&appGeneration===generation;
+ const valid=()=>sameSession()&&currentTab==="KHOACH"&&kittingContext()&&$("kittingSyncDate").value===date;
+ if(!valid()){if(sameSession()&&currentTab==="KHOACH")kittingStatus("Ngày hoặc quyền đã thay đổi. Hãy chọn lại file.");return;}
+ const job={uid,generation,date};kittingFileJob=job;savingForm=true;updateKittingActionState();
+ let reqId=null,submitted=false,result=null,parsed=null;
+ const matches=r=>r?.plan_date===date&&r.total===parsed?.rows.length&&Number(r.qty)===parsed?.qty;
+ try{
+  kittingStatus("Đang kiểm tra Excel ngày "+date+"...");
+  if(!window.XLSX)throw new Error("Không tải được thư viện Excel. Hãy làm mới trang.");
+  if(file.size<100||file.size>20*1024*1024)throw new Error("Kích thước file không hợp lệ (tối đa 20 MB).");
+  const bytes=await file.arrayBuffer();if(!valid())return;
+  parsed=parsePlanWorkbook(XLSX.read(bytes,{type:"array",cellDates:false,cellNF:true}),file.name);
+  if(parsed.daily||!/^Kế hoạch ngày/i.test(parsed.sheetName)||parsed.dates.length!==1||parsed.dates[0]!==date||!parsed.rows.length)
+   throw new Error("Excel phải là mẫu Kế hoạch ngày ILSungTech, chỉ chứa ngày "+date+".");
+  if(new Set(parsed.rows.map(r=>r.po_number.trim())).size!==parsed.rows.length)throw new Error("Excel có PO trùng; chưa cập nhật.");
+  if(!valid())return;
+  if(!confirm("Cập nhật kế hoạch ngày "+date+"?\n"+fmt(parsed.rows.length)+" PO / "+fmt(parsed.qty)+" EA.\nGhi đè đúng ngày đã chọn, tự sao lưu dữ liệu cũ. Các ngày khác giữ nguyên.")){
+   kittingStatus("Đã hủy. Dữ liệu chưa thay đổi.");return;
+  }
+  if(!valid())return;
+  kittingStatus("Đang chuẩn bị sao lưu và cập nhật "+date+"...");
+  const req=await db.rpc("mm_kitting_request",{p_date:date});
+  if(req.error)throw new Error(req.error.message);
+  if(!valid())return;
+  if(!KITTING_UUID.test(req.data?.id||"")||req.data.plan_date!==date)throw new Error("Yêu cầu ngày không hợp lệ.");
+  reqId=req.data.id;
+  kittingStatus("Đang lưu "+fmt(parsed.rows.length)+" PO ngày "+date+"...");
+  submitted=true;
+  const response=await db.rpc("mm_kitting_complete",{p_request:reqId,p_rows:parsed.rows});
+  if(response.error)throw new Error(response.error.message);
+  if(!matches(response.data))throw new Error("Kết quả trả về chưa khớp.");
+  result=response.data;
+ }catch(err){
+  if(!sameSession())return;
+  if(submitted&&reqId){
+   // A lost response may follow a successful commit. Read the server result;
+   // never retry automatically or cancel a possibly in-flight database write.
+   try{const row=await readKittingRequest(reqId);if(row.status==="done"&&matches(row.result))result=row.result;}catch(_){}
+   if(!result&&sameSession())kittingStatus("Chưa xác minh được kết quả lưu: "+String(err.message||err)+". Bấm Làm mới hiển thị, kiểm tra dữ liệu trước khi thử lại.");
+  }else kittingStatus("Chưa cập nhật: "+String(err.message||err)+". Dữ liệu cũ giữ nguyên.");
+ }finally{
+  if(kittingFileJob===job){kittingFileJob=null;savingForm=false;$("kittingExcelFile").value="";updateKittingActionState();}
+ }
+ if(result&&sameSession()){
+  kittingResult=result;kittingStatus("Đã cập nhật "+date+" · "+fmt(result.total)+" PO · "+fmt(result.qty)+" EA. Đã sao lưu dữ liệu cũ theo ngày.");
+  await finishKittingDisplay();
+ }
+}
+$("kittingExcelBtn").onclick=chooseKittingExcel;
+$("kittingExcelFile").onchange=e=>{const selection=kittingFileSelection;kittingFileSelection=null;const file=e.target.files?.[0];if(file)void importKittingExcel(file,selection);};
 $("kittingSyncBtn").onclick=()=>void startKittingSync();
 $("kittingRobotFile").onchange=e=>{const f=e.target.files?.[0];if(f)void importKittingRobotFile(f);};
 $("kittingRobotAbort").onclick=()=>void failRobotRequest("Robot hoặc người dùng hủy yêu cầu. Giữ nguyên dữ liệu.");
