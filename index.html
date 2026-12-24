@@ -1137,19 +1137,21 @@ function buildPlanDisplayRows(query=""){
   links.get(parent).add(rear);
  }
  for(const plan of plansForSelectedDate()){
+  const qty=n(plan.plan_qty);if(qty===0)continue;
   const date=planDateOf(plan),model=String(plan.model||"").trim(),code=normalize(plan.model_code);
   const rears=code?links.get(code):null;
   for(const rear of rears?.size?[...rears]:[""]){
    // Do not pool unrelated unknown codes or cases that lack a parent code.
    const key=JSON.stringify(rear?[date,"rear",rear]:[date,"missing",code||"",code?"":normalize(model)]);
    if(!groups.has(key))groups.set(key,{date,rear,code:rear?"":code,models:new Map(),codes:new Set(),qty:0,missing:!rear,match:!q});
-   const row=groups.get(key);row.qty+=n(plan.plan_qty);
+   const row=groups.get(key);row.qty+=qty;
    if(model&&!row.models.has(normalize(model)))row.models.set(normalize(model),model);
    if(code)row.codes.add(code);
    if(q&&!row.match)row.match=[date,model,code,planRearLabel(row),plan.master,plan.po_number,plan.kit_code,plan.market,plan.po_type,plan.planner_note].some(v=>String(v??"").toLowerCase().includes(q));
   }
  }
  return [...groups.values()].filter(r=>r.match).map(r=>({...r,model:[...r.models.values()].sort(cmp).join(", "),qty:Number(r.qty.toFixed(3)),remark:""}))
+  .filter(r=>r.qty!==0)
   .sort((a,b)=>cmp(a.model,b.model)||cmp(a.date,b.date)||cmp(a.rear,b.rear)||cmp(a.code,b.code));
 }
 function planRearLabel(r){
@@ -1374,7 +1376,7 @@ function render(){
  }else if(currentTab==="PLAN"){
   headers=PLAN_HEADERS;data=buildPlanDisplayRows(q);
   renderPlanSummaryNotice(data);
-  $("footHint").textContent="Gộp Q'ty theo Plandate và Rear; các Model dùng chung hiển thị cùng dòng. Không tính PO bắt đầu bằng UPL. Code thiếu BOM vẫn hiển thị riêng. Không tính theo tồn kho.";
+  $("footHint").textContent="Gộp Q'ty theo Plandate và Rear; ẩn dòng có tổng Q'ty bằng 0. Các Model dùng chung hiển thị cùng dòng. Không tính PO bắt đầu bằng UPL. Code thiếu BOM có số lượng khác 0 vẫn hiển thị riêng. Không tính theo tồn kho.";
  }else if(currentTab==="KHOACH"){
   $("planLayoutFilter").value=dailyPlanView()?"daily":"legacy";
   if(dailyPlanView()){
