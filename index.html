@@ -111,18 +111,20 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
 #planPrintReport{display:none}
 #planSummaryNotice{margin:0 0 10px;overflow-wrap:anywhere}
 @media print{
- @page plan-report{size:A4 portrait;margin:12mm}
- body.plan-printing{margin:0!important;background:#fff!important;color:#111!important}
+ @page plan-report{size:A4 portrait;margin:7mm}
+ body.plan-printing{margin:0!important;padding:0!important;width:auto!important;max-width:none!important;overflow:visible!important;background:#fff!important;color:#111!important}
  body.plan-printing > :not(#planPrintReport){display:none!important}
- body.plan-printing #planPrintReport{display:block!important;page:plan-report;font:10pt Arial,sans-serif;color:#111}
- #planPrintReport h1{font-size:17pt;margin:0 0 6pt;text-align:center}
- #planPrintReport p{margin:0 0 5pt;overflow-wrap:anywhere}
- #planPrintReport table{width:100%;min-width:0;table-layout:fixed;border-collapse:collapse}
+ body.plan-printing #planPrintReport{display:block!important;page:plan-report;width:100%;max-width:none;margin:0;padding:0;overflow:visible;font:11pt/1.25 Arial,sans-serif;color:#111}
+ #planPrintReport h1{font-size:18pt;line-height:1.2;margin:0 0 5mm;text-align:center;break-after:avoid}
+ #planPrintReport p{font-size:10pt;margin:0 0 2mm;overflow-wrap:anywhere;break-after:avoid}
+ #planPrintReport table{width:100%;max-width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin:2mm 0 0;border:1px solid #333}
  #planPrintReport thead{display:table-header-group}
+ #planPrintReport tbody{display:table-row-group}
  #planPrintReport tr{break-inside:avoid;page-break-inside:avoid}
- #planPrintReport th,#planPrintReport td{position:static;padding:5pt 4pt;border:1px solid #777;white-space:normal;overflow-wrap:anywhere;font-size:10pt;text-transform:none;letter-spacing:0}
- #planPrintReport th{background:#eee;color:#111;text-align:left}
- #planPrintReport .num{width:auto;min-width:0;text-align:right!important}
+ #planPrintReport th,#planPrintReport td{position:static;height:7.5mm;min-width:0!important;padding:1.5mm 2mm;border:1px solid #555;vertical-align:middle;white-space:normal;overflow-wrap:anywhere;font-size:11pt;line-height:1.25;text-transform:none;letter-spacing:0}
+ #planPrintReport th{background:#eee;color:#111;text-align:left;font-weight:700;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ #planPrintReport td:last-child{min-width:0!important}
+ #planPrintReport .num{width:auto;min-width:0!important;text-align:right!important}
 }
 </style>
 </head>
@@ -1214,7 +1216,7 @@ function printPlan(){
  clearPlanPrint();
  const report=document.createElement("section");report.id="planPrintReport";
  const date=selectedPlanDate==="__ALL__"?"Tất cả ngày kế hoạch":selectedPlanDate;
- report.innerHTML=`<h1>KẾ HOẠCH REAR</h1><p>Ngày kế hoạch: ${esc(date||"—")} · ${rows.length} dòng</p>${query?`<p>Bộ lọc: ${esc(query)}</p>`:""}${rows.some(r=>r.missing)?"<p>* Có dòng chưa có BOM hoặc thiếu Code. Kiểm tra trước khi cấp hàng.</p>":""}<table><colgroup><col style="width:17%"><col style="width:23%"><col style="width:25%"><col style="width:13%"><col style="width:22%"></colgroup><thead><tr>${PLAN_HEADERS.map((h,i)=>`<th class="${h==="Q'ty"?"num":""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(renderPlanRow).join("")}</tbody></table>`;
+ report.innerHTML=`<h1>KẾ HOẠCH REAR</h1><p>Ngày kế hoạch: ${esc(date||"—")} · ${rows.length} dòng</p>${query?`<p>Bộ lọc: ${esc(query)}</p>`:""}${rows.some(r=>r.missing)?"<p>* Có dòng chưa có BOM hoặc thiếu Code. Kiểm tra trước khi cấp hàng.</p>":""}<table><colgroup><col style="width:17%"><col style="width:21%"><col style="width:25%"><col style="width:13%"><col style="width:24%"></colgroup><thead><tr>${PLAN_HEADERS.map((h,i)=>`<th class="${h==="Q'ty"?"num":""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(renderPlanRow).join("")}</tbody></table>`;
  document.body.appendChild(report);document.body.classList.add("plan-printing");
  window.addEventListener("afterprint",clearPlanPrint,{once:true});
  try{window.print();}
