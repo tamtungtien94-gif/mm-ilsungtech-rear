@@ -192,10 +192,22 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
     </section>
     <section class="plan-bom-panel hidden" id="planSourceTools" aria-label="Kế hoạch nguồn ILSungTech">
       <div class="plan-bom-head" style="gap:10px;flex-wrap:wrap">
-        <div><a href="https://mm.il-sungtech.com/" target="_blank" rel="noopener noreferrer" style="font-weight:700;color:#1d4ed8">Mở Kế hoạch ILSungTech ↗</a><p class="hint" style="margin:5px 0 0">Tải Excel từ web nguồn rồi dùng Import Excel. Đồng bộ trực tiếp web nguồn chưa được cấu hình.</p></div>
-        <button type="button" class="secondary" id="planDbRefreshBtn">Cập nhật dữ liệu đã lưu</button>
+        <a href="https://mm.il-sungtech.com/" target="_blank" rel="noopener noreferrer" style="font-weight:700;color:#1d4ed8">Mở Kế hoạch ILSungTech</a>
+        <button type="button" class="secondary" id="planDbRefreshBtn">Làm mới hiển thị</button>
       </div>
-      <p class="hint" id="planDbRefreshStatus" role="status" style="margin:4px 0 0">Tự làm mới dữ liệu Supabase mỗi 5 phút khi đang mở tab này.</p>
+      <div id="kittingManualControls" class="hidden" style="align-items:end;gap:10px;flex-wrap:wrap;margin-top:10px" >
+        <label for="kittingSyncDate" style="display:inline-grid;gap:4px;margin-right:8px">Ngày kế hoạch<input type="date" id="kittingSyncDate" aria-label="Ngày kế hoạch cần cập nhật"></label>
+        <button type="button" class="primary" id="kittingSyncBtn">Cập nhật kế hoạch</button>
+        <a id="kittingOpenRobot" class="hidden" style="font-size:13px" href="#">Mở Robot nếu chưa chạy</a>
+      </div>
+      <p id="kittingSyncStatus" class="hint" role="status" style="margin:8px 0 0">Chỉ ADM cập nhật từ nguồn. Cài Robot Windows một lần; không tự đồng bộ theo lịch.</p>
+      <p class="hint" id="planDbRefreshStatus" role="status" style="margin:4px 0 0"></p>
+      <div id="kittingRobotPanel" class="hidden" style="margin-top:12px;padding:10px;border:1px solid #cbd5e1;border-radius:8px">
+        <strong>Nhận file kế hoạch từ Robot</strong>
+        <p id="kittingRobotState" data-state="waiting" role="status" class="hint">Đang kiểm tra yêu cầu...</p>
+        <input type="file" id="kittingRobotFile" accept=".xlsx,.xls" disabled>
+        <button type="button" class="secondary" id="kittingRobotAbort" disabled>Hủy yêu cầu</button>
+      </div>
     </section>
     <section class="plan-bom-panel hidden" id="planBomPanel" aria-live="polite">
       <div class="plan-bom-head"><h3 id="planBomTitle">Kiểm tra BOM</h3><span id="planBomSummary" class="hint"></span></div>
@@ -800,7 +812,7 @@ function resetSessionForms(){
  if(form){delete form.dataset.kind;delete form.dataset.owner; $("inlineFields").innerHTML="";}
  editId=null;txSelectedDates.clear();transferPeerByRef=new Map();sharedVendorNames=[];
  areaSubTab={REAR:"XUAT",RMA:"XUAT",FG:"XUAT",WD:"XUAT"};iqcSubTab="XUAT";selectedPlanDate="";
- editingPlan=null;planLayout="auto";
+ editingPlan=null;planLayout="auto";resetKittingUi();
  for(const id of ["modal","changePasswordModal","planEditModal"])$(id).classList.remove("open");
  updateTxStockPreview();
 }
@@ -884,7 +896,7 @@ async function showApp(uid,generation){
  const savedTab=localStorage.getItem("mm_last_tab_"+(session?.user?.id||""));
  const allowedTabs=isAdmin?["STOCK","PLAN","REAR","IQC","FG","WD","RMA","HISTORY","CODE","KHOACH","ACCOUNTS"]:PERM_TABS.filter(([key])=>myPermissions?.[key]?.view).map(([key])=>key);
  const defaultTab=isAdmin?"STOCK":(allowedTabs[0]||"");
- const targetTab=(savedTab&&allowedTabs.includes(savedTab))?savedTab:defaultTab;
+ const targetTab=isAdmin&&robotRequestId()?"KHOACH":((savedTab&&allowedTabs.includes(savedTab))?savedTab:defaultTab);
  if(!targetTab){
   document.querySelectorAll('#stats,#app > .panel,#actions').forEach(el=>el.classList.add('hidden'));
   showPermissionRecovery(permissionResult?.message||'Tài khoản chưa có quyền Xem tab nào. Liên hệ ADM để cấp quyền.');
@@ -893,7 +905,7 @@ async function showApp(uid,generation){
  $('permissionRecovery').classList.add('hidden');hideNotify();
  setTab(targetTab);
  await loadAll(uid,generation);
- if(generation===appGeneration&&session?.user?.id===uid)updatePermissionControls();
+ if(generation===appGeneration&&session?.user?.id===uid){updatePermissionControls();if(isAdmin&&robotRequestId())void prepareRobotUpload();}
 }
 function showLogin(){
  $("app").classList.add("hidden");$("loginBox").classList.remove("hidden");$("userState").textContent="Chưa đăng nhập";
@@ -963,10 +975,10 @@ function setTab(tab){
  saveTxDraft();
  const enteringKitting=tab==="KHOACH"&&currentTab!=="KHOACH";
  currentTab=tab;editId=null;
- if(enteringKitting){selectedPlanDate=dailyPlanView()?"__ALL__":"";refreshPlanDateFilter();}
+ if(enteringKitting){selectedPlanDate=dailyPlanView()?"__ALL__":"";refreshPlanDateFilter();if(!kittingTask)$("kittingSyncDate").value=selectedPlanDate!=="__ALL__"&&selectedPlanDate?selectedPlanDate:today();}
  else if(tab==="PLAN")refreshPlanDateFilter();
  if(session?.user?.id) localStorage.setItem("mm_last_tab_"+session.user.id,tab);
- $("planDateFilter").onchange=()=>{selectedPlanDate=$("planDateFilter").value;currentPage=1;render()};
+ $("planDateFilter").onchange=()=>{selectedPlanDate=$("planDateFilter").value;if(currentTab==="KHOACH"&&selectedPlanDate!=="__ALL__")$("kittingSyncDate").value=selectedPlanDate;currentPage=1;render()};
 document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));
  $("title").textContent=tabInfo[tab].title;$("desc").textContent=tabInfo[tab].desc;
  $("planDateFilter").classList.toggle("hidden",!["PLAN","KHOACH"].includes(tab));
@@ -989,7 +1001,7 @@ document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.datas
  $("actions").querySelector('label[for="excelFile"]').classList.toggle("hidden",tab==="STOCK"||tab==="HISTORY");
  $("stats").classList.toggle("hidden",tab==="CODE"||tab==="KHOACH");
  render();updatePermissionControls();updateWarehouseSyncLabel();
- if(tab==="KHOACH"&&planRowsReady)void refreshPlanBomStatus();
+ if(tab==="KHOACH"&&planRowsReady){void refreshPlanBomStatus();void finishKittingDisplay();}
  if(["RMA","IQC"].includes(tab))void refreshSharedVendorNames();
  void refreshVisibleTransactions(true);
 }
@@ -2843,6 +2855,8 @@ function updatePermissionControls(){
  const tab=currentTab,areaTab=["REAR","IQC","FG","WD","RMA"].includes(tab);
  $("resetPlanBtn").classList.toggle("hidden",!(tab==="KHOACH"&&isAdmin));
  $("planSourceTools").classList.toggle("hidden",!(tab==="KHOACH"&&can("KHOACH","view")));
+ $("kittingManualControls").classList.toggle("hidden",!(tab==="KHOACH"&&isAdmin&&!robotRequestId()));
+ $("kittingRobotPanel").classList.toggle("hidden",!(tab==="KHOACH"&&isAdmin&&!!robotRequestId()));
  $("planLayoutFilter").classList.toggle("hidden",tab!=="KHOACH");
  if(tab!=="KHOACH"||!can("KHOACH","add"))closePlanEdit(true);
  const entrySubTab=tab==="IQC"?iqcSubTab==="XUAT":areaSubTab[tab]==="XUAT";
@@ -2918,7 +2932,7 @@ $('cancelAccountBtn').onclick=()=>{$('accountModal').classList.remove('open');ed
 $('accountModal').onclick=e=>{if(e.target===$('accountModal'))$('cancelAccountBtn').click();};
 $('selectAllPermissions').onclick=()=>document.querySelectorAll('#permissionMatrix input[type=checkbox]:not(:disabled)').forEach(x=>x.checked=true);
 $('clearAllPermissions').onclick=()=>document.querySelectorAll('#permissionMatrix input[type=checkbox]').forEach(x=>x.checked=false);
-$("planDateFilter").onchange=()=>{selectedPlanDate=$("planDateFilter").value;currentPage=1;render()};
+$("planDateFilter").onchange=()=>{selectedPlanDate=$("planDateFilter").value;if(currentTab==="KHOACH"&&selectedPlanDate!=="__ALL__")$("kittingSyncDate").value=selectedPlanDate;currentPage=1;render()};
 document.querySelectorAll(".tab[data-tab]").forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
 document.querySelectorAll("[data-area-subtab]").forEach(b=>b.onclick=()=>{
  const sub=b.dataset.areaSubtab;areaSubTab[currentTab]=sub;document.querySelectorAll("[data-area-subtab]").forEach(x=>x.classList.toggle("active",x===b));
@@ -3037,6 +3051,137 @@ async function refreshVisibleTransactions(immediate=false){
  return job.promise;
 }
 // Refresh the saved KẾ HOẠCH data only. This does not claim to fetch the source website.
+// Manual source sync. No source access token is passed to the launcher.
+let kittingTask=null,kittingRobotRequest=null,kittingResult=null;
+const KITTING_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function robotRequestId(){const v=new URLSearchParams(location.search).get("kitting_request")||"";return KITTING_UUID.test(v)?v:"";}
+function syncDateValid(d){return /^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(Date.parse(d+"T00:00:00Z"))&&new Date(d+"T00:00:00Z").toISOString().startsWith(d);}
+function kittingStatus(message){$("kittingSyncStatus").textContent=message;}
+function robotState(state,message,date=""){
+ const e=$("kittingRobotState");e.dataset.state=state;e.dataset.date=date;e.textContent=message;
+ $("kittingRobotFile").disabled=state!=="ready";$("kittingRobotAbort").disabled=state!=="ready";
+}
+function resetKittingUi(){
+ if(kittingTask?.timer)clearTimeout(kittingTask.timer);
+ kittingTask=null;kittingRobotRequest=null;kittingResult=null;
+ $("kittingSyncBtn").disabled=false;$("kittingOpenRobot").classList.add("hidden");
+ $("kittingOpenRobot").removeAttribute("href");$("kittingSyncDate").value=today();
+ $("kittingRobotFile").value="";robotState("waiting","Đang kiểm tra yêu cầu...");
+ kittingStatus("Chỉ ADM cập nhật từ nguồn. Cài Robot Windows một lần; không tự đồng bộ theo lịch.");
+ $("planDbRefreshStatus").textContent="";
+}
+function kittingContext(){return !!session?.user?.id&&isAdmin&&can("KHOACH","add")&&can("KHOACH","view");}
+async function readKittingRequest(id){
+ const {data,error}=await db.from("mm_kitting_sync_requests").select("id,plan_date,status,expires_at,result").eq("id",id).maybeSingle();
+ if(error)throw new Error(error.message);
+ if(!data)throw new Error("Không tìm thấy yêu cầu của tài khoản ADM hiện tại.");
+ return data;
+}
+async function finishKittingDisplay(){
+ const result=kittingResult;
+ if(!result||currentTab!=="KHOACH"||document.hidden||appLoadPromise||savingForm||editingPlan||!kittingContext())return;
+ planLayout="legacy";selectedPlanDate=result.plan_date;currentPage=1;
+ if(await refreshPlanFromDatabase(true)){
+  if(kittingResult===result)kittingResult=null;
+  $("kittingSyncDate").value=result.plan_date;
+  notify("Đã cập nhật kế hoạch "+result.plan_date+": "+fmt(result.total)+" PO / "+fmt(result.qty)+" EA. Kiểm tra BOM bên dưới.");
+ }
+}
+function finishKittingTask(task,message,result=null){
+ if(kittingTask!==task)return;clearTimeout(task.timer);kittingTask=null;
+ $("kittingSyncBtn").disabled=false;$("kittingOpenRobot").classList.add("hidden");$("kittingOpenRobot").removeAttribute("href");kittingStatus(message);
+ if(result){kittingResult=result;void finishKittingDisplay();}
+}
+async function pollKittingTask(task){
+ if(kittingTask!==task||session?.user?.id!==task.uid||appGeneration!==task.generation||!kittingContext())return;
+ try{
+  const row=await readKittingRequest(task.id);
+  if(kittingTask!==task)return;
+  if(row.status==="done"){
+   const r=row.result;if(r?.plan_date!==task.date||!Number.isInteger(r.total)||r.total<=0)throw Error("Kết quả chưa xác minh được.");
+   finishKittingTask(task,"Đã cập nhật "+r.plan_date+" · "+fmt(r.total)+" PO · "+fmt(r.qty)+" EA.",r);return;
+  }
+  if(row.status==="failed"){finishKittingTask(task,"Robot đã dừng. Giữ nguyên kế hoạch cũ. "+String(row.result?.message||""));return;}
+  if(Date.parse(row.expires_at)<=Date.now()){finishKittingTask(task,"Yêu cầu hết hạn. Kiểm tra Robot và bấm cập nhật lại.");return;}
+ }catch(err){if(kittingTask!==task)return;kittingStatus("Đang chờ xác minh kết quả: "+String(err.message||err));}
+ if(Date.now()>task.deadline){finishKittingTask(task,"Chưa nhận được kết quả. Kiểm tra Robot; bấm Làm mới hiển thị trước khi thử lại.");return;}
+ task.timer=setTimeout(()=>void pollKittingTask(task),2500);
+}
+async function startKittingSync(){
+ if(currentTab!=="KHOACH"||!kittingContext()||savingForm||editingPlan||kittingTask||robotRequestId())return;
+ const date=$("kittingSyncDate").value;
+ if(!syncDateValid(date)){kittingStatus("Hãy chọn ngày kế hoạch hợp lệ.");return;}
+ const uid=session.user.id,generation=appGeneration,task={uid,generation,date,id:null,deadline:Date.now()+21*60000,timer:null};
+ kittingTask=task;$("kittingSyncBtn").disabled=true;kittingStatus("Đang tạo yêu cầu ngày "+date+"...");
+ try{
+  const {data,error}=await db.rpc("mm_kitting_request",{p_date:date});
+  if(error)throw new Error(error.message);
+  if(kittingTask!==task||session?.user?.id!==uid||appGeneration!==generation)return;
+  if(!KITTING_UUID.test(data?.id||"")||data.plan_date!==date)throw new Error("Yêu cầu không hợp lệ.");
+  task.id=data.id;
+  const url="mmplan://sync?request="+encodeURIComponent(task.id)+"&date="+encodeURIComponent(date);
+  $("kittingOpenRobot").href=url;$("kittingOpenRobot").classList.remove("hidden");
+  kittingStatus("Đang chờ Robot tải Excel ngày "+date+". Nếu chưa mở, bấm Mở Robot.");
+  try{window.location.href=url;}catch(_){}
+  void pollKittingTask(task);
+ }catch(err){finishKittingTask(task,"Không tạo được yêu cầu: "+String(err.message||err));}
+}
+async function prepareRobotUpload(){
+ const id=robotRequestId(),uid=session?.user?.id,generation=appGeneration;
+ if(!id||!kittingContext()||currentTab!=="KHOACH")return;
+ try{
+  const row=await readKittingRequest(id);
+  if(session?.user?.id!==uid||appGeneration!==generation)return;
+  if(row.status!=="pending"||Date.parse(row.expires_at)<=Date.now()||!syncDateValid(row.plan_date))throw new Error("Yêu cầu đã xử lý hoặc hết hạn.");
+  kittingRobotRequest=row;$("kittingRobotPanel").classList.remove("hidden");
+  robotState("ready","Sẵn sàng nhận Excel ngày "+row.plan_date,row.plan_date);
+ }catch(err){robotState("error",String(err.message||err));}
+}
+async function failRobotRequest(message){
+ const req=kittingRobotRequest;
+ if(req&&kittingContext()){
+  try{await db.from("mm_kitting_sync_requests").update({status:"failed",result:{message:String(message).slice(0,250)}}).eq("id",req.id).eq("status","pending");}catch(_){}
+ }
+ robotState("error",String(message),req?.plan_date||"");
+}
+async function importKittingRobotFile(file){
+ const req=kittingRobotRequest,uid=session?.user?.id,generation=appGeneration;
+ if(!req||!file||savingForm||currentTab!=="KHOACH"||!kittingContext())return;
+ savingForm=true;robotState("working","Đang kiểm tra Excel...",req.plan_date);
+ const valid=()=>session?.user?.id===uid&&appGeneration===generation&&currentTab==="KHOACH"&&kittingContext();
+ let committed=false;
+ try{
+  if(!window.XLSX)throw new Error("Không tải được thư viện Excel.");
+  if(file.size<100||file.size>20*1024*1024)throw new Error("Kích thước file không hợp lệ.");
+  const bytes=await file.arrayBuffer();
+  if(!valid())throw new Error("Phiên đăng nhập thay đổi.");
+  const parsed=parsePlanWorkbook(XLSX.read(bytes,{type:"array",cellDates:false,cellNF:true}),file.name);
+  if(parsed.daily||!/^Kế hoạch ngày/i.test(parsed.sheetName)||parsed.dates.length!==1||parsed.dates[0]!==req.plan_date)throw new Error("Excel không đúng mẫu ILSungTech hoặc không đúng ngày. Giữ nguyên dữ liệu.");
+  if(new Set(parsed.rows.map(r=>r.po_number.trim())).size!==parsed.rows.length)throw new Error("Excel có PO trùng; chưa cập nhật.");
+  if(!valid())throw new Error("Phiên đăng nhập thay đổi.");
+  robotState("working","Đang lưu "+parsed.rows.length+" PO vào ngày "+req.plan_date+"...",req.plan_date);
+  const {data,error}=await db.rpc("mm_kitting_complete",{p_request:req.id,p_rows:parsed.rows});
+  if(error)throw new Error(error.message);
+  committed=true;
+  if(data?.plan_date!==req.plan_date||data.total!==parsed.rows.length)throw new Error("Đã gửi nhưng chưa xác minh được kết quả. Kiểm tra trang chính, không import lại.");
+  if(valid()){planLayout="legacy";selectedPlanDate=req.plan_date;currentPage=1;
+   robotState("done","Đã cập nhật "+fmt(data.total)+" PO · "+fmt(data.qty)+" EA.",req.plan_date);kittingResult=data;}
+ }catch(err){
+  if(valid()&&!committed){
+   try{const row=await readKittingRequest(req.id);if(row.status==="done"){robotState("done","Đã lưu thành công.",req.plan_date);kittingResult=row.result;committed=true;}else if(row.status==="pending"){await failRobotRequest(String(err.message||err));}else robotState("error","Yêu cầu đã kết thúc.",req.plan_date);}
+   catch(_){robotState("uncertain","Chưa xác minh được kết quả; kiểm tra trang chính, không import lại ngay.",req.plan_date);}
+  }else if(valid())robotState("uncertain",String(err.message||err),req.plan_date);
+ }finally{
+  savingForm=false;$("kittingRobotFile").value="";
+  if(valid()&&committed)void finishKittingDisplay();
+ }
+}
+$("kittingSyncBtn").onclick=()=>void startKittingSync();
+$("kittingRobotFile").onchange=e=>{const f=e.target.files?.[0];if(f)void importKittingRobotFile(f);};
+$("kittingRobotAbort").onclick=()=>void failRobotRequest("Robot hoặc người dùng hủy yêu cầu. Giữ nguyên dữ liệu.");
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)void finishKittingDisplay();});
+window.addEventListener("focus",()=>void finishKittingDisplay());
+
 let planDbRefreshJob=null;
 async function refreshPlanFromDatabase(manual=false){
  const uid=session?.user?.id,generation=appGeneration,request=appDataRequest;
@@ -3056,7 +3201,7 @@ async function refreshPlanFromDatabase(manual=false){
    if(planLayout==="auto"&&wasDaily!==dailyPlanView())selectedPlanDate=dailyPlanView()?"__ALL__":"";
    if(changed||manual){refreshPlanDateFilter();render();}
    await refreshPlanBomStatus();
-   if(current())status.textContent="Dữ liệu Supabase đã tải: "+formatDateTime(new Date().toISOString())+" · Tự làm mới mỗi 5 phút.";
+   if(current())status.textContent="Dữ liệu Supabase đã tải: "+formatDateTime(new Date().toISOString())+".";
    return current();
   }catch(err){if(current())status.textContent="Chưa tải lại được dữ liệu Supabase; giữ bản đã hiển thị. "+String(err?.message||err);return false;}
   finally{if(planDbRefreshJob===job){planDbRefreshJob=null;btn.disabled=false;}}
@@ -3064,7 +3209,7 @@ async function refreshPlanFromDatabase(manual=false){
  return job.promise;
 }
 $("planDbRefreshBtn").onclick=()=>{void refreshPlanFromDatabase(true);};
-setInterval(()=>{void refreshPlanFromDatabase();},300000);
+// Manual source sync: no periodic plan fetch; refresh after requested sync.
 setInterval(()=>{void refreshVisibleTransactions();},WAREHOUSE_POLL_MS);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refreshVisibleTransactions(true);});
 window.addEventListener("focus",()=>{void refreshVisibleTransactions(true);});
