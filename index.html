@@ -197,12 +197,13 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       </div>
       <div id="kittingManualControls" class="hidden" style="align-items:end;gap:10px;flex-wrap:wrap;margin-top:10px" >
         <label for="kittingSyncDate" style="display:inline-grid;gap:4px;margin-right:8px">Ngày kế hoạch<input type="date" id="kittingSyncDate" aria-label="Ngày kế hoạch cần cập nhật"></label>
-        <button type="button" class="primary" id="kittingExcelBtn">Cập nhật từ Excel</button>
+        <button type="button" class="primary" id="kittingBrowserBtn" title="Lấy kế hoạch và ghi đè đúng ngày đã chọn">Cập nhật kế hoạch</button>
+        <button type="button" class="secondary" id="kittingExcelBtn">Cập nhật từ Excel</button>
         <input type="file" id="kittingExcelFile" accept=".xlsx,.xls" class="hidden" aria-label="File Excel kế hoạch ILSungTech">
         <button type="button" class="secondary" id="kittingSyncBtn">Robot Windows (tùy chọn)</button>
         <a id="kittingOpenRobot" class="hidden" style="font-size:13px" href="#">Mở Robot nếu chưa chạy</a>
       </div>
-      <p id="kittingSyncStatus" class="hint" role="status" style="margin:8px 0 0">Chọn ngày, tải Excel từ ILSungTech rồi bấm Cập nhật từ Excel. Chỉ ADM được cập nhật. Không cần cài Robot.</p>
+      <p id="kittingSyncStatus" class="hint" role="status" style="margin:8px 0 0">Chọn ngày rồi bấm Cập nhật kế hoạch để lấy Excel từ ILSungTech qua tiện ích Chrome/Edge đang đăng nhập hợp lệ. Tự sao lưu và ghi đè đúng ngày. Chỉ ADM được cập nhật.</p>
       <p class="hint" id="planDbRefreshStatus" role="status" style="margin:4px 0 0"></p>
       <div id="kittingRobotPanel" class="hidden" style="margin-top:12px;padding:10px;border:1px solid #cbd5e1;border-radius:8px">
         <strong>Nhận file kế hoạch từ Robot</strong>
@@ -3054,11 +3055,11 @@ async function refreshVisibleTransactions(immediate=false){
 }
 // Refresh the saved KẾ HOẠCH data only. This does not claim to fetch the source website.
 // Manual source sync. No source access token is passed to the launcher.
-let kittingTask=null,kittingRobotRequest=null,kittingResult=null,kittingFileSelection=null,kittingFileJob=null;
-const KITTING_HELP="Chọn ngày, tải Excel từ ILSungTech rồi bấm Cập nhật từ Excel. Chỉ ADM được cập nhật. Không cần cài Robot.";
+let kittingTask=null,kittingRobotRequest=null,kittingResult=null,kittingFileSelection=null,kittingFileJob=null,kittingBrowserJob=null;
+const KITTING_HELP="Chọn ngày rồi bấm Cập nhật kế hoạch để lấy Excel từ ILSungTech qua tiện ích Chrome/Edge đang đăng nhập hợp lệ. Tự sao lưu và ghi đè đúng ngày. Chỉ ADM được cập nhật.";
 function updateKittingActionState(){
- const busy=!!(kittingTask||kittingFileJob);
- for(const id of ["kittingExcelBtn","kittingSyncBtn","kittingSyncDate"])$(id).disabled=busy;
+ const busy=!!(kittingTask||kittingFileJob||kittingBrowserJob);
+ for(const id of ["kittingBrowserBtn","kittingExcelBtn","kittingSyncBtn","kittingSyncDate"])$(id).disabled=busy;
 }
 const KITTING_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function robotRequestId(){const v=new URLSearchParams(location.search).get("kitting_request")||"";return KITTING_UUID.test(v)?v:"";}
@@ -3070,8 +3071,9 @@ function robotState(state,message,date=""){
 }
 function resetKittingUi(){
  if(kittingTask?.timer)clearTimeout(kittingTask.timer);
- if(kittingFileJob)savingForm=false;
- kittingTask=null;kittingRobotRequest=null;kittingResult=null;kittingFileSelection=null;kittingFileJob=null;
+ if(kittingBrowserJob){clearTimeout(kittingBrowserJob.timer);clearTimeout(kittingBrowserJob.ackTimer);}
+ if(kittingFileJob||kittingBrowserJob)savingForm=false;
+ kittingTask=null;kittingRobotRequest=null;kittingResult=null;kittingFileSelection=null;kittingFileJob=null;kittingBrowserJob=null;
  $("kittingExcelFile").value="";updateKittingActionState();$("kittingOpenRobot").classList.add("hidden");
  $("kittingOpenRobot").removeAttribute("href");$("kittingSyncDate").value=today();
  $("kittingRobotFile").value="";robotState("waiting","Đang kiểm tra yêu cầu...");
@@ -3121,7 +3123,7 @@ async function pollKittingTask(task){
  task.timer=setTimeout(()=>void pollKittingTask(task),2500);
 }
 async function startKittingSync(){
- if(currentTab!=="KHOACH"||!kittingContext()||savingForm||editingPlan||kittingTask||kittingFileJob||robotRequestId())return;
+ if(currentTab!=="KHOACH"||!kittingContext()||savingForm||editingPlan||kittingTask||kittingFileJob||kittingBrowserJob||robotRequestId())return;
  const date=$("kittingSyncDate").value;
  if(!syncDateValid(date)){kittingStatus("Hãy chọn ngày kế hoạch hợp lệ.");return;}
  const uid=session.user.id,generation=appGeneration,task={uid,generation,date,id:null,deadline:Date.now()+21*60000,timer:null};
@@ -3191,14 +3193,14 @@ async function importKittingRobotFile(file){
 }
 // Direct Excel upload: validate the complete single-day source before making any write request.
 function chooseKittingExcel(){
- if(currentTab!=="KHOACH"||!kittingContext()||savingForm||editingPlan||kittingTask||kittingFileJob||robotRequestId())return;
+ if(currentTab!=="KHOACH"||!kittingContext()||savingForm||editingPlan||kittingTask||kittingFileJob||kittingBrowserJob||robotRequestId())return;
  const date=$("kittingSyncDate").value;
  if(!syncDateValid(date)){kittingStatus("Hãy chọn ngày kế hoạch hợp lệ.");return;}
  kittingFileSelection={date,uid:session.user.id,generation:appGeneration};
  const input=$("kittingExcelFile");input.value="";input.click();
 }
-async function importKittingExcel(file,selection){
- if(!file||!selection||kittingFileJob||kittingTask||savingForm||editingPlan||robotRequestId())return;
+async function importKittingExcel(file,selection,fromBrowser=false){
+ if(!file||!selection||kittingFileJob||kittingBrowserJob||kittingTask||savingForm||editingPlan||robotRequestId())return;
  const {uid,generation,date}=selection;
  const sameSession=()=>session?.user?.id===uid&&appGeneration===generation;
  const valid=()=>sameSession()&&currentTab==="KHOACH"&&kittingContext()&&$("kittingSyncDate").value===date;
@@ -3216,7 +3218,7 @@ async function importKittingExcel(file,selection){
    throw new Error("Excel phải là mẫu Kế hoạch ngày ILSungTech, chỉ chứa ngày "+date+".");
   if(new Set(parsed.rows.map(r=>r.po_number.trim())).size!==parsed.rows.length)throw new Error("Excel có PO trùng; chưa cập nhật.");
   if(!valid())return;
-  if(!confirm("Cập nhật kế hoạch ngày "+date+"?\n"+fmt(parsed.rows.length)+" PO / "+fmt(parsed.qty)+" EA.\nGhi đè đúng ngày đã chọn, tự sao lưu dữ liệu cũ. Các ngày khác giữ nguyên.")){
+  if(!fromBrowser&&!confirm("Cập nhật kế hoạch ngày "+date+"?\n"+fmt(parsed.rows.length)+" PO / "+fmt(parsed.qty)+" EA.\nGhi đè đúng ngày đã chọn, tự sao lưu dữ liệu cũ. Các ngày khác giữ nguyên.")){
    kittingStatus("Đã hủy. Dữ liệu chưa thay đổi.");return;
   }
   if(!valid())return;
@@ -3248,6 +3250,50 @@ async function importKittingExcel(file,selection){
   await finishKittingDisplay();
  }
 }
+
+// On-demand Chrome/Edge integration. No credentials, cookies, or Supabase
+// tokens cross the bridge. The existing selected-day import verifies and saves.
+const KITTING_PAGE_ORIGIN="https://tamtungtien94-gif.github.io";
+function stopKittingBrowserJob(job,message){
+ if(kittingBrowserJob!==job)return false;
+ clearTimeout(job.timer);clearTimeout(job.ackTimer);
+ kittingBrowserJob=null;savingForm=false;updateKittingActionState();
+ if(message)kittingStatus(message);
+ return true;
+}
+function startKittingBrowserSync(){
+ if(currentTab!=="KHOACH"||!kittingContext()||savingForm||editingPlan||kittingTask||kittingFileJob||kittingBrowserJob||robotRequestId())return;
+ const date=$("kittingSyncDate").value;
+ if(!syncDateValid(date)){kittingStatus("Hãy chọn ngày kế hoạch hợp lệ.");return;}
+ if(location.origin!==KITTING_PAGE_ORIGIN||typeof crypto?.randomUUID!=="function"){kittingStatus("Hãy mở MM trên địa chỉ GitHub Pages chính thức.");return;}
+ const job={id:crypto.randomUUID(),date,uid:session.user.id,generation:appGeneration,ackTimer:null,timer:null,accepted:false};
+ kittingBrowserJob=job;savingForm=true;updateKittingActionState();
+ kittingStatus("Đang kết nối tiện ích ILSungTech ngày "+date+"...");
+ job.ackTimer=setTimeout(()=>{if(!job.accepted)stopKittingBrowserJob(job,"Chưa kết nối được tiện ích Chrome/Edge. Cài tiện ích MM Kitting, tải lại trang và thử lại; dữ liệu cũ giữ nguyên.");},3500);
+ job.timer=setTimeout(()=>stopKittingBrowserJob(job,"Hết thời gian nhận file Excel. Chưa gửi dữ liệu vào Supabase; kiểm tra tab nguồn trước khi thử lại."),95000);
+ window.postMessage({channel:"MM_KITTING_PAGE",type:"request",id:job.id,date},KITTING_PAGE_ORIGIN);
+}
+window.addEventListener("message",e=>{
+ const job=kittingBrowserJob,m=e.data;
+ if(!job||e.source!==window||e.origin!==KITTING_PAGE_ORIGIN||m?.channel!=="MM_KITTING_EXTENSION"||m.id!==job.id)return;
+ if(session?.user?.id!==job.uid||appGeneration!==job.generation||!kittingContext()){stopKittingBrowserJob(job,"Phiên hoặc quyền đã thay đổi. Chưa cập nhật.");return;}
+ if(m.type==="accepted"){
+  job.accepted=true;clearTimeout(job.ackTimer);kittingStatus("Đang lấy Excel từ phiên ILSungTech ngày "+job.date+"...");return;
+ }
+ if(m.type!=="result"||!job.accepted)return;
+ if(currentTab!=="KHOACH"||$("kittingSyncDate").value!==job.date){stopKittingBrowserJob(job,"Tab hoặc ngày đã thay đổi. Chưa cập nhật.");return;}
+ if(!m.ok){stopKittingBrowserJob(job,"Chưa cập nhật: "+String(m.error||"Không nhận được Excel.")+". Dữ liệu cũ giữ nguyên.");return;}
+ try{
+  if(m.date!==job.date||typeof m.name!=="string"||!/\.xlsx$/i.test(m.name)||typeof m.base64!=="string"||m.base64.length<100||m.base64.length>28000000)throw new Error("File hoặc ngày trả về không hợp lệ.");
+  const raw=atob(m.base64);
+  if(raw.length<100||raw.length>20*1024*1024||raw.charCodeAt(0)!==0x50||raw.charCodeAt(1)!==0x4b)throw new Error("File trả về không phải XLSX hợp lệ.");
+  const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+  const f=new File([bytes],m.name,{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  if(stopKittingBrowserJob(job,null))void importKittingExcel(f,job,true);
+ }catch(err){stopKittingBrowserJob(job,"Chưa cập nhật: "+String(err.message||err));}
+});
+$("kittingBrowserBtn").onclick=startKittingBrowserSync;
+
 $("kittingExcelBtn").onclick=chooseKittingExcel;
 $("kittingExcelFile").onchange=e=>{const selection=kittingFileSelection;kittingFileSelection=null;const file=e.target.files?.[0];if(file)void importKittingExcel(file,selection);};
 $("kittingSyncBtn").onclick=()=>void startKittingSync();
