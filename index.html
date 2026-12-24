@@ -190,6 +190,13 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
         <div class="tablewrap"><table><thead><tr><th>Ngày giờ</th><th>Mã giao dịch</th><th>Code</th><th>SL giao</th><th data-handover-vendor class="hidden">Vendor</th><th>Hướng giao nhận</th><th>SL nhận</th><th>Chênh lệch</th><th>Kết quả / Lý do</th><th>Người xác nhận</th><th>Thời gian xác nhận</th></tr></thead><tbody id="confirmedHandoverBody"></tbody></table></div>
       </div>
     </section>
+    <section class="plan-bom-panel hidden" id="planSourceTools" aria-label="Kế hoạch nguồn ILSungTech">
+      <div class="plan-bom-head" style="gap:10px;flex-wrap:wrap">
+        <div><a href="https://mm.il-sungtech.com/" target="_blank" rel="noopener noreferrer" style="font-weight:700;color:#1d4ed8">Mở Kế hoạch ILSungTech ↗</a><p class="hint" style="margin:5px 0 0">Tải Excel từ web nguồn rồi dùng Import Excel. Đồng bộ trực tiếp web nguồn chưa được cấu hình.</p></div>
+        <button type="button" class="secondary" id="planDbRefreshBtn">Cập nhật dữ liệu đã lưu</button>
+      </div>
+      <p class="hint" id="planDbRefreshStatus" role="status" style="margin:4px 0 0">Tự làm mới dữ liệu Supabase mỗi 5 phút khi đang mở tab này.</p>
+    </section>
     <section class="plan-bom-panel hidden" id="planBomPanel" aria-live="polite">
       <div class="plan-bom-head"><h3 id="planBomTitle">Kiểm tra BOM</h3><span id="planBomSummary" class="hint"></span></div>
       <div class="tablewrap" id="planBomTableWrap"><table>
@@ -198,7 +205,7 @@ td.num{padding-right:16px;font-weight:500}td.empty{text-align:center;color:var(-
       </table></div>
     </section>
     <div class="toolbar">
-      <input id="search" type="search" placeholder="Tìm theo Code hoặc mô tả..."><select id="planDateFilter" class="hidden" title="Chọn ngày kế hoạch"></select><select id="planLayoutFilter" class="hidden" aria-label="Định dạng kế hoạch"><option value="daily">Daily Prod.Plan</option><option value="legacy">Chi tiết theo ngày</option></select>
+      <input id="search" type="search" placeholder="Tìm theo Code hoặc mô tả..."><select id="planDateFilter" class="hidden" title="Chọn ngày kế hoạch"></select><select id="planLayoutFilter" class="hidden" aria-label="Định dạng kế hoạch"><option value="daily">Daily Prod.Plan</option><option value="legacy">Chi tiết / ILSungTech</option></select>
       <select id="areaFilter"><option value="">Tất cả khu vực</option><option>REAR</option><option>IQC</option><option value="THÀNH PHẨM">TP</option><option>WD</option><option>RMA</option></select>
       <select id="typeFilter"><option value="">Tất cả loại</option><option>OK</option><option>NG</option><option>TP SX</option><option>TP WIP</option><option>IQC</option><option>UPK</option></select>
       <input id="dateFrom" type="date" class="hidden"><input id="dateTo" type="date" class="hidden">
@@ -954,9 +961,10 @@ function setTab(tab){
  if(!can(tab,"view")){notify("Tài khoản chưa được cấp quyền Xem tab "+(tabInfo[tab]?.title||tab)+".",true);return;}
  // Lưu bản nháp của tab hiện tại trước khi chuyển sang tab khác.
  saveTxDraft();
- const enteringDaily=tab==="KHOACH"&&currentTab!=="KHOACH"&&dailyPlanView();
+ const enteringKitting=tab==="KHOACH"&&currentTab!=="KHOACH";
  currentTab=tab;editId=null;
- if(enteringDaily){selectedPlanDate="__ALL__";refreshPlanDateFilter();}
+ if(enteringKitting){selectedPlanDate=dailyPlanView()?"__ALL__":"";refreshPlanDateFilter();}
+ else if(tab==="PLAN")refreshPlanDateFilter();
  if(session?.user?.id) localStorage.setItem("mm_last_tab_"+session.user.id,tab);
  $("planDateFilter").onchange=()=>{selectedPlanDate=$("planDateFilter").value;currentPage=1;render()};
 document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));
@@ -1071,7 +1079,8 @@ function areaStockSummary(tab){
 function planDateOf(row){return String(row.plan_date||row.master||"").trim();}
 function refreshPlanDateFilter(){
  const el=$("planDateFilter");if(!el)return;
- const dates=[...new Set(productionPlans.map(planDateOf).filter(Boolean))].sort((a,b)=>b.localeCompare(a));
+ const source=currentTab==="KHOACH"?productionPlans.filter(r=>(r.daily_source===true)===dailyPlanView()):productionPlans;
+ const dates=[...new Set(source.map(planDateOf).filter(Boolean))].sort((a,b)=>b.localeCompare(a));
  if(selectedPlanDate&&!dates.includes(selectedPlanDate)&&selectedPlanDate!=="__ALL__")selectedPlanDate="";
  if(!selectedPlanDate)selectedPlanDate=currentTab==="KHOACH"&&dailyPlanView()?"__ALL__":dates[0]||"__ALL__";
  el.innerHTML='<option value="__ALL__">Tất cả ngày kế hoạch</option>'+dates.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join("");
@@ -1099,8 +1108,17 @@ function plansForSelectedDate(includeUpl=false){
 // V38: Daily Prod.Plan displays one row per date/PO. Retain V37 wide Excel import/export.
 const DAILY_HEADERS=["Line","Material","Description","Prod. Order","Purch. Order"];
 const DAILY_DISPLAY_HEADERS=["Mater",...DAILY_HEADERS,"Q'ty"];
-function dailyPlanView(){return planLayout==="daily"||(planLayout==="auto"&&productionPlans.some(r=>r.daily_source===true));}
-function planRowsForLayout(){const rows=plansForSelectedDate(true);return dailyPlanView()?rows.filter(r=>r.daily_source===true):rows;}
+function dailyPlanView(){
+ if(planLayout!=="auto")return planLayout==="daily";
+ let latestDaily="",latestDetail="";
+ for(const row of productionPlans){
+  const date=planDateOf(row);
+  if(row.daily_source===true){if(date>latestDaily)latestDaily=date;}
+  else if(date>latestDetail)latestDetail=date;
+ }
+ return !!latestDaily&&latestDaily>latestDetail;
+}
+function planRowsForLayout(){const daily=dailyPlanView();return plansForSelectedDate(true).filter(r=>(r.daily_source===true)===daily);}
 function dailyHeaderLabels(dates){
  const full=dates.length>0&&(new Set(dates.map(d=>d.slice(0,4))).size>1||(Date.parse(dates.at(-1))-Date.parse(dates[0]))>180*86400000);
  return dates.map(d=>full?d:d.slice(5).replace("-","."));
@@ -2824,6 +2842,7 @@ $('adminResetPasswordForm').onsubmit=async e=>{
 function updatePermissionControls(){
  const tab=currentTab,areaTab=["REAR","IQC","FG","WD","RMA"].includes(tab);
  $("resetPlanBtn").classList.toggle("hidden",!(tab==="KHOACH"&&isAdmin));
+ $("planSourceTools").classList.toggle("hidden",!(tab==="KHOACH"&&can("KHOACH","view")));
  $("planLayoutFilter").classList.toggle("hidden",tab!=="KHOACH");
  if(tab!=="KHOACH"||!can("KHOACH","add"))closePlanEdit(true);
  const entrySubTab=tab==="IQC"?iqcSubTab==="XUAT":areaSubTab[tab]==="XUAT";
@@ -2987,7 +3006,7 @@ $('retryPermissionsBtn').onclick=async()=>{
  }catch(err){showPermissionRecovery('Không tải lại được quyền: '+(err?.message||String(err)));}
  finally{btn.disabled=false;btn.textContent='Tải lại phân quyền';}
 };
-$("planLayoutFilter").onchange=()=>{planLayout=$("planLayoutFilter").value;selectedPlanDate="__ALL__";refreshPlanDateFilter();currentPage=1;render()};
+$("planLayoutFilter").onchange=()=>{planLayout=$("planLayoutFilter").value;selectedPlanDate=dailyPlanView()?"__ALL__":"";refreshPlanDateFilter();currentPage=1;render()};
 $("planEditForm").onsubmit=savePlanEdit;
 $("cancelPlanEdit").onclick=()=>closePlanEdit();
 $("planEditModal").onclick=e=>{if(e.target===$("planEditModal"))closePlanEdit();};
@@ -3017,6 +3036,35 @@ async function refreshVisibleTransactions(immediate=false){
  })();
  return job.promise;
 }
+// Refresh the saved KẾ HOẠCH data only. This does not claim to fetch the source website.
+let planDbRefreshJob=null;
+async function refreshPlanFromDatabase(manual=false){
+ const uid=session?.user?.id,generation=appGeneration,request=appDataRequest;
+ const eligible=()=>!!uid&&db&&!document.hidden&&!appLoadPromise&&!savingForm&&!editingPlan&&currentTab==="KHOACH"&&can("KHOACH","view");
+ const current=()=>eligible()&&session?.user?.id===uid&&appGeneration===generation&&appDataRequest===request;
+ if(!eligible())return false;
+ if(planDbRefreshJob&&planDbRefreshJob.uid===uid&&planDbRefreshJob.generation===generation)return planDbRefreshJob.promise;
+ const job={uid,generation,promise:null},btn=$("planDbRefreshBtn"),status=$("planDbRefreshStatus");
+ planDbRefreshJob=job;btn.disabled=true;
+ job.promise=(async()=>{
+  try{
+   const fresh=await fetchAllRows("material_production_plans","*",[{column:"created_at",ascending:false}]);
+   if(!current())return false;
+   const changed=!planRowsReady||JSON.stringify(fresh)!==JSON.stringify(productionPlans);
+   const wasDaily=dailyPlanView();
+   productionPlans=fresh||[];planRowsReady=true;
+   if(planLayout==="auto"&&wasDaily!==dailyPlanView())selectedPlanDate=dailyPlanView()?"__ALL__":"";
+   if(changed||manual){refreshPlanDateFilter();render();}
+   await refreshPlanBomStatus();
+   if(current())status.textContent="Dữ liệu Supabase đã tải: "+formatDateTime(new Date().toISOString())+" · Tự làm mới mỗi 5 phút.";
+   return current();
+  }catch(err){if(current())status.textContent="Chưa tải lại được dữ liệu Supabase; giữ bản đã hiển thị. "+String(err?.message||err);return false;}
+  finally{if(planDbRefreshJob===job){planDbRefreshJob=null;btn.disabled=false;}}
+ })();
+ return job.promise;
+}
+$("planDbRefreshBtn").onclick=()=>{void refreshPlanFromDatabase(true);};
+setInterval(()=>{void refreshPlanFromDatabase();},300000);
 setInterval(()=>{void refreshVisibleTransactions();},WAREHOUSE_POLL_MS);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refreshVisibleTransactions(true);});
 window.addEventListener("focus",()=>{void refreshVisibleTransactions(true);});
