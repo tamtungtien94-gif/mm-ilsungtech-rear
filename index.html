@@ -378,7 +378,7 @@ const tabInfo={
 let db=null,session=null,currentTab="STOCK",codes=[],codeLinks=[],transactions=[],productionPlans=[],planAllocations=[],editId=null,selectedPlanDate="";
 let planBomStatus=null,planRowsReady=false,planBomRequest=0,planBomError="";
 let planLinksReady=false,planSummaryJob=null,planSummaryError="";
-const PLAN_HEADERS=["Plandate","Model","Code","Rear","Q'ty"];
+const PLAN_HEADERS=["Plandate","Model","Rear","Q'ty","Remark"];
 let editingPlan=null,planLayout="auto";
 let currentPage=1,pageSize=50,iqcSubTab="XUAT",areaSubTab={REAR:"XUAT",RMA:"XUAT",FG:"XUAT",WD:"XUAT"};
 let transferPeerByRef=new Map(), employeeNameMap=new Map(), actorDisplayName="";
@@ -1125,9 +1125,10 @@ function refreshPlanDateFilter(){
  el.value=selectedPlanDate;
 }
 function planAllocationKey(plan,rear){return [planDateOf(plan),String(plan.master||plan.master_date||""),String(plan.po_number||""),String(plan.kit_code||""),String(plan.model_code||"").toUpperCase(),String(rear||"").toUpperCase()].join("\u001f");}
-// PLAN read-only summary. One parent Q'ty applies to each distinct Rear BOM link.
+// Group PLAN by day and distinct Rear; keep missing BOM codes separate.
 function buildPlanDisplayRows(query=""){
  const normalize=v=>String(v??"").trim().toUpperCase();
+ const cmp=(a,b)=>String(a).localeCompare(String(b),"vi",{numeric:true,sensitivity:"base"});
  const links=new Map(),groups=new Map(),q=String(query||"").trim().toLowerCase();
  for(const link of codeLinks){
   const parent=normalize(link.code_total),rear=normalize(link.code);
@@ -1139,23 +1140,27 @@ function buildPlanDisplayRows(query=""){
   const date=planDateOf(plan),model=String(plan.model||"").trim(),code=normalize(plan.model_code);
   const rears=code?links.get(code):null;
   for(const rear of rears?.size?[...rears]:[""]){
-   const key=JSON.stringify([date,normalize(model),code,rear]);
-   if(!groups.has(key))groups.set(key,{date,model,code,rear,qty:0,missing:!rear,match:!q});
+   // Do not pool unrelated unknown codes or cases that lack a parent code.
+   const key=JSON.stringify(rear?[date,"rear",rear]:[date,"missing",code||"",code?"":normalize(model)]);
+   if(!groups.has(key))groups.set(key,{date,rear,code:rear?"":code,models:new Map(),codes:new Set(),qty:0,missing:!rear,match:!q});
    const row=groups.get(key);row.qty+=n(plan.plan_qty);
-   if(q&&!row.match){
-    row.match=[date,model,code,planRearLabel(row),plan.master,plan.po_number,plan.kit_code,plan.market,plan.po_type,plan.planner_note].some(v=>String(v??"").toLowerCase().includes(q));
-   }
+   if(model&&!row.models.has(normalize(model)))row.models.set(normalize(model),model);
+   if(code)row.codes.add(code);
+   if(q&&!row.match)row.match=[date,model,code,planRearLabel(row),plan.master,plan.po_number,plan.kit_code,plan.market,plan.po_type,plan.planner_note].some(v=>String(v??"").toLowerCase().includes(q));
   }
  }
- const cmp=(a,b)=>String(a).localeCompare(String(b),"vi",{numeric:true,sensitivity:"base"});
- return [...groups.values()].filter(r=>r.match).map(r=>({...r,qty:Number(r.qty.toFixed(3))}))
-  .sort((a,b)=>cmp(a.model,b.model)||cmp(a.date,b.date)||cmp(a.code,b.code)||cmp(a.rear,b.rear));
+ return [...groups.values()].filter(r=>r.match).map(r=>({...r,model:[...r.models.values()].sort(cmp).join(", "),qty:Number(r.qty.toFixed(3)),remark:""}))
+  .sort((a,b)=>cmp(a.model,b.model)||cmp(a.date,b.date)||cmp(a.rear,b.rear)||cmp(a.code,b.code));
 }
-function planRearLabel(r){return r.rear||(!r.code?"Thiếu Code":planLinksReady?"Chưa có BOM":"Chưa kiểm tra BOM");}
+function planRearLabel(r){
+ if(r.rear)return r.rear;
+ if(!r.code)return "Thiếu Code";
+ return (planLinksReady?"Chưa có BOM: ":"Chưa kiểm tra BOM: ")+r.code;
+}
 function planOutputReady(){return planRowsReady&&planLinksReady&&!planSummaryJob&&!planSummaryError;}
 function renderPlanRow(r){
  const missing=r.missing?(planLinksReady?"plan-bom-missing":"plan-bom-unknown"):"";
- return `<tr><td>${esc(r.date)}</td><td>${esc(r.model)}</td><td><b class="${missing}">${esc(r.code||"—")}</b></td><td class="${missing}">${esc(planRearLabel(r))}</td><td class="num ${r.qty<0?"plan-debt-negative":""}">${fmt(r.qty)}</td></tr>`;
+ return `<tr><td>${esc(r.date)}</td><td style="white-space:normal">${esc(r.model)}</td><td class="${missing}"><b>${esc(planRearLabel(r))}</b></td><td class="num ${r.qty<0?"plan-debt-negative":""}">${fmt(r.qty)}</td><td style="min-width:120px;white-space:normal">${esc(r.remark)}</td></tr>`;
 }
 function renderPlanSummaryNotice(rows){
  const el=$("planSummaryNotice");let message="";
@@ -1207,7 +1212,7 @@ function printPlan(){
  clearPlanPrint();
  const report=document.createElement("section");report.id="planPrintReport";
  const date=selectedPlanDate==="__ALL__"?"Tất cả ngày kế hoạch":selectedPlanDate;
- report.innerHTML=`<h1>KẾ HOẠCH REAR</h1><p>Ngày kế hoạch: ${esc(date||"—")} · ${rows.length} dòng</p>${query?`<p>Bộ lọc: ${esc(query)}</p>`:""}${rows.some(r=>r.missing)?"<p>* Có dòng chưa có BOM hoặc thiếu Code. Kiểm tra trước khi cấp hàng.</p>":""}<table><colgroup><col style="width:19%"><col style="width:23%"><col style="width:22%"><col style="width:22%"><col style="width:14%"></colgroup><thead><tr>${PLAN_HEADERS.map((h,i)=>`<th class="${i===4?"num":""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(renderPlanRow).join("")}</tbody></table>`;
+ report.innerHTML=`<h1>KẾ HOẠCH REAR</h1><p>Ngày kế hoạch: ${esc(date||"—")} · ${rows.length} dòng</p>${query?`<p>Bộ lọc: ${esc(query)}</p>`:""}${rows.some(r=>r.missing)?"<p>* Có dòng chưa có BOM hoặc thiếu Code. Kiểm tra trước khi cấp hàng.</p>":""}<table><colgroup><col style="width:17%"><col style="width:23%"><col style="width:25%"><col style="width:13%"><col style="width:22%"></colgroup><thead><tr>${PLAN_HEADERS.map((h,i)=>`<th class="${h==="Q'ty"?"num":""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(renderPlanRow).join("")}</tbody></table>`;
  document.body.appendChild(report);document.body.classList.add("plan-printing");
  window.addEventListener("afterprint",clearPlanPrint,{once:true});
  try{window.print();}
@@ -1369,7 +1374,7 @@ function render(){
  }else if(currentTab==="PLAN"){
   headers=PLAN_HEADERS;data=buildPlanDisplayRows(q);
   renderPlanSummaryNotice(data);
-  $("footHint").textContent="Gộp Q'ty theo Plandate / Model / Code / Rear; không tính PO bắt đầu bằng UPL; mỗi Rear BOM nhận đủ Q'ty của Code. Không tính theo tồn kho.";
+  $("footHint").textContent="Gộp Q'ty theo Plandate và Rear; các Model dùng chung hiển thị cùng dòng. Không tính PO bắt đầu bằng UPL. Code thiếu BOM vẫn hiển thị riêng. Không tính theo tồn kho.";
  }else if(currentTab==="KHOACH"){
   $("planLayoutFilter").value=dailyPlanView()?"daily":"legacy";
   if(dailyPlanView()){
@@ -2076,7 +2081,7 @@ function exportExcel(){
   if(!planOutputReady()){notify("Chưa tải đủ PLAN/BOM. Bấm Làm mới trước khi xuất Excel.",true);return;}
   const rows=buildPlanDisplayRows($("search").value);
   if(!rows.length){notify("Không có dữ liệu PLAN để xuất Excel.",true);return;}
-  data=rows.map(r=>({Plandate:r.date,Model:r.model,Code:r.code||"—",Rear:planRearLabel(r),"Q'ty":r.qty}));
+  data=rows.map(r=>({Plandate:r.date,Model:r.model,Rear:planRearLabel(r),"Q'ty":r.qty,Remark:r.remark}));
  }
  else if(currentTab==="KHOACH")data=planRowsForLayout().map(r=>({"Line ấn định":r.assigned_line||"","Plan date":planDateOf(r),"Line GMES":r.master_line||"",Model:r.model||"","Master date":r.master||"","Model Code":r.model_code||"","Số PO":String(r.po_number||""),"Plan Q'ty":r.plan_qty,"Thị trường":r.market||"","Plan Start":r.plan_start||"","Time hoàn thành PO":r.plan_end||"","Time input muộn nhất":r.time_input_latest||"","Ghi chú Planner":r.planner_note||"","Mã Kit":String(r.kit_code||""),"Loại PO":r.po_type||"","Đã SX":r.produced_qty??"","Remain":r.remain_qty??"","Plan Status":r.plan_status||"",BOM:planBomState(r)===false?"Chưa có BOM":planBomState(r)===true?"Có BOM":"Chưa kiểm tra"}));
  else if(currentTab==="CODE")data=codes.flatMap(r=>{const totals=codeLinks.filter(x=>x.code===r.code).map(x=>x.code_total);return (totals.length?totals:[""]).map(code_total=>({"Code tổng":code_total,Code:r.code,Des:r.description,MODEL:r.model||""}))});
